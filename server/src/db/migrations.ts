@@ -393,4 +393,29 @@ ALTER TABLE epics ADD COLUMN horizon TEXT CHECK (horizon IN ('H1', 'H2', 'H3'));
 ALTER TABLE outcomes ADD COLUMN horizon TEXT CHECK (horizon IN ('H1', 'H2', 'H3'));
 `,
   },
+  {
+    // Comentários (texto e anexos) também nos outcomes — mesma estrutura dos comentários das tarefas.
+    id: '017_outcome_comments',
+    sql: `
+CREATE TABLE outcome_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  outcome_id INTEGER NOT NULL REFERENCES outcomes(id) ON DELETE CASCADE,
+  author_id INTEGER NOT NULL REFERENCES users(id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_outcome_comments_outcome ON outcome_comments(outcome_id, created_at);
+CREATE TABLE outcome_comment_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  comment_id INTEGER NOT NULL REFERENCES outcome_comments(id) ON DELETE CASCADE,
+  filename TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_outcome_comment_files_comment ON outcome_comment_files(comment_id);
+`,
+  },
 ];

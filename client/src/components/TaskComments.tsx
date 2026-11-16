@@ -6,6 +6,11 @@ import { fmtBytes, fmtDateTime } from '../lib/format';
 import { ACCEPT } from '../lib/files';
 import { AttachmentList } from './Requests';
 import { useInvalidateTasks } from './TaskModal';
+
+/** Item comentável: tarefa ou outcome (mesma estrutura de comentários e anexos). */
+export type CommentTarget = { kind: 'task' | 'outcome'; id: number };
+const basePath = (t: CommentTarget) => `/${t.kind === 'task' ? 'tasks' : 'outcomes'}/${t.id}/comments`;
+const commentsKey = (t: CommentTarget) => [t.kind, t.id, 'comments'];
 import { Avatar, ErrorText } from './ui';
 
 const MAX_FILES = 5;
@@ -44,40 +49,48 @@ export function Linkified({ text }: { text: string }) {
 }
 
 export function TaskComments({ taskId }: { taskId: number }) {
-  const key = ['task', taskId, 'comments'];
+  return <Comments target={{ kind: 'task', id: taskId }} />;
+}
+
+export function Comments({ target }: { target: CommentTarget }) {
   const { data: comments, isLoading, error } = useQuery({
-    queryKey: key,
-    queryFn: () => api.get<TaskComment[]>(`/tasks/${taskId}/comments`),
+    queryKey: commentsKey(target),
+    queryFn: () => api.get<TaskComment[]>(basePath(target)),
   });
   return (
     <div className="space-y-4">
       <ErrorText error={error} />
       {isLoading && <p className="text-sm text-slate-500">Carregando comentários…</p>}
       {comments?.length === 0 && <p className="text-sm text-slate-500">Nenhum comentário ainda.</p>}
-      {comments?.map((c) => <CommentItem key={c.id} taskId={taskId} comment={c} />)}
-      <Composer taskId={taskId} />
+      {comments?.map((c) => <CommentItem key={c.id} target={target} comment={c} />)}
+      <Composer target={target} />
     </div>
   );
 }
 
-function useRefresh(taskId: number) {
+function useRefresh(target: CommentTarget) {
   const qc = useQueryClient();
   const invalidateTasks = useInvalidateTasks();
-  return () => Promise.all([qc.invalidateQueries({ queryKey: ['task', taskId, 'comments'] }), invalidateTasks()]);
+  return () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: commentsKey(target) }),
+      // Atualiza a contagem de comentários do item (card/lista).
+      target.kind === 'task' ? invalidateTasks() : Promise.all(['outcome', 'outcomes'].map((k) => qc.invalidateQueries({ queryKey: [k] }))),
+    ]);
 }
 
-function CommentItem({ taskId, comment: c }: { taskId: number; comment: TaskComment }) {
-  const refresh = useRefresh(taskId);
+function CommentItem({ target, comment: c }: { target: CommentTarget; comment: TaskComment }) {
+  const refresh = useRefresh(target);
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(c.body);
   const save = useMutation({
-    mutationFn: () => api.put(`/tasks/${taskId}/comments/${c.id}`, { body }),
+    mutationFn: () => api.put(`${basePath(target)}/${c.id}`, { body }),
     onSuccess: async () => {
       await refresh();
       setEditing(false);
     },
   });
-  const del = useMutation({ mutationFn: () => api.del(`/tasks/${taskId}/comments/${c.id}`), onSuccess: refresh });
+  const del = useMutation({ mutationFn: () => api.del(`${basePath(target)}/${c.id}`), onSuccess: refresh });
   // Imagens aparecem como miniaturas; PDF, Word, Excel etc. como itens para abrir/baixar.
   const images = c.attachments.filter((a) => isImage(a.mime_type));
   const others = c.attachments.filter((a) => !isImage(a.mime_type));
@@ -153,8 +166,8 @@ function CommentItem({ taskId, comment: c }: { taskId: number; comment: TaskComm
   );
 }
 
-function Composer({ taskId }: { taskId: number }) {
-  const refresh = useRefresh(taskId);
+function Composer({ target }: { target: CommentTarget }) {
+  const refresh = useRefresh(target);
   const [body, setBody] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [localError, setLocalError] = useState('');
@@ -187,7 +200,7 @@ function Composer({ taskId }: { taskId: number }) {
       const form = new FormData();
       form.append('body', body);
       for (const f of files) form.append('files', f, f.name);
-      return api.upload('POST', `/tasks/${taskId}/comments`, form);
+      return api.upload('POST', basePath(target), form);
     },
     onSuccess: async () => {
       setBody('');

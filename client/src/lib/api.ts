@@ -116,6 +116,7 @@ export interface Epic {
   outcomes_count: number;
   tasks_count: number;
   tasks_done: number;
+  comments_count: number;
   /** Data de criação (instante UTC), preenchida automaticamente. */
   created_at: string;
   /** Apenas no detalhe (GET /epics/:id). */
@@ -154,6 +155,7 @@ export interface Outcome {
   color: string | null;
   tasks_count: number;
   tasks_done: number;
+  comments_count: number;
   /** Data de criação (instante UTC), preenchida automaticamente. */
   created_at: string;
   /** Apenas no detalhe (GET /outcomes/:id). */

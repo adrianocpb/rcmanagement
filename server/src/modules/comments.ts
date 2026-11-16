@@ -1,10 +1,12 @@
 /**
- * Comentários nas tarefas: texto (links http/https viram clicáveis no frontend) e anexos
+ * Comentários nas tarefas e nos outcomes: texto (links http/https viram clicáveis no frontend) e anexos
  * (imagens, PDF, Word, Excel, PowerPoint, CSV, TXT e vídeos — os mesmos tipos das solicitações).
  *  - Equipe (admin e usuário) lê e comenta; o autor edita e exclui o próprio comentário;
  *    o administrador exclui qualquer um.
  *  - Anexos: até MAX_FILES por comentário, somando no máximo MAX_TOTAL_BYTES; gravados em
- *    UPLOADS_DIR/tasks/<id da tarefa>/ (removidas junto com a tarefa ao esvaziar a lixeira).
+ *    UPLOADS_DIR/tasks/<id da tarefa>/ ou UPLOADS_DIR/outcomes/<id do outcome>/ (removidos junto com
+ *    o item ao esvaziar a lixeira).
+ *  - O mesmo código atende os dois tipos de item; muda só a configuração (tabelas, pasta, rota).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,20 +26,29 @@ export const MAX_FILES = 5;
 export const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 
 type UploadedFile = { originalname: string; size: number; buffer: Buffer };
-type CommentRow = { id: number; task_id: number; author_id: number; body: string; created_at: string; updated_at: string };
+type CommentRow = { id: number; author_id: number; body: string; created_at: string; updated_at: string };
 type FileRow = { id: number; comment_id: number; filename: string; stored_name: string; mime_type: string; size: number };
+
+/** Configuração por tipo de item comentável. */
+export type CommentKind = 'task' | 'outcome';
+const KINDS = {
+  task: { comments: 'task_comments', files: 'task_comment_files', fk: 'task_id', table: 'tasks', dir: 'tasks', route: 'tasks', label: 'Tarefa' },
+  outcome: { comments: 'outcome_comments', files: 'outcome_comment_files', fk: 'outcome_id', table: 'outcomes', dir: 'outcomes', route: 'outcomes', label: 'Outcome' },
+} as const;
 
 const bodySchema = z.object({ body: z.string().trim().max(10_000).default('') });
 
-/** Pasta dos anexos de uma tarefa. */
-export function taskUploadsDir(taskId: number) {
-  return path.join(config.uploadsDir, 'tasks', String(taskId));
+/** Pasta dos anexos de um item (tarefa ou outcome). */
+export function uploadsDirOf(kind: CommentKind, id: number) {
+  return path.join(config.uploadsDir, KINDS[kind].dir, String(id));
 }
+export const taskUploadsDir = (taskId: number) => uploadsDirOf('task', taskId);
 
-/** Remove do disco os anexos de tarefas excluídas definitivamente. */
-export function removeTaskUploads(taskIds: number[]) {
-  for (const id of taskIds) fs.rmSync(taskUploadsDir(id), { recursive: true, force: true });
+/** Remove do disco os anexos de itens excluídos definitivamente. */
+export function removeUploads(kind: CommentKind, ids: number[]) {
+  for (const id of ids) fs.rmSync(uploadsDirOf(kind, id), { recursive: true, force: true });
 }
+export const removeTaskUploads = (taskIds: number[]) => removeUploads('task', taskIds);
 
 function cleanFilename(name: string) {
   const base = path.basename(name).replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_').trim();
@@ -57,29 +68,32 @@ function validateFiles(files: UploadedFile[]) {
   }
 }
 
-function assertTask(db: DB, taskId: number) {
-  const t = db.prepare('SELECT id FROM tasks WHERE id = ? AND deleted_at IS NULL').get(taskId);
-  if (!t) throw notFound('Tarefa');
+function assertItem(db: DB, kind: CommentKind, id: number) {
+  const k = KINDS[kind];
+  const t = db.prepare(`SELECT id FROM ${k.table} WHERE id = ? AND deleted_at IS NULL`).get(id);
+  if (!t) throw notFound(k.label);
 }
 
-function loadComment(db: DB, taskId: number, commentId: number): CommentRow {
-  const c = db.prepare('SELECT * FROM task_comments WHERE id = ? AND task_id = ?').get(commentId, taskId) as CommentRow | undefined;
+function loadComment(db: DB, kind: CommentKind, itemId: number, commentId: number): CommentRow {
+  const k = KINDS[kind];
+  const c = db.prepare(`SELECT * FROM ${k.comments} WHERE id = ? AND ${k.fk} = ?`).get(commentId, itemId) as CommentRow | undefined;
   if (!c) throw notFound('Comentário');
   return c;
 }
 
-export function listComments(db: DB, taskId: number, user: AuthUser) {
-  assertTask(db, taskId);
+export function listComments(db: DB, kind: CommentKind, taskId: number, user: AuthUser) {
+  const k = KINDS[kind];
+  assertItem(db, kind, taskId);
   const comments = db
     .prepare(
-      `SELECT c.*, u.name AS author_name FROM task_comments c JOIN users u ON u.id = c.author_id
-        WHERE c.task_id = ? ORDER BY c.created_at, c.id`,
+      `SELECT c.*, u.name AS author_name FROM ${k.comments} c JOIN users u ON u.id = c.author_id
+        WHERE c.${k.fk} = ? ORDER BY c.created_at, c.id`,
     )
     .all(taskId) as (CommentRow & { author_name: string })[];
   const files = db
     .prepare(
-      `SELECT i.* FROM task_comment_files i JOIN task_comments c ON c.id = i.comment_id
-        WHERE c.task_id = ? ORDER BY i.id`,
+      `SELECT i.* FROM ${k.files} i JOIN ${k.comments} c ON c.id = i.comment_id
+        WHERE c.${k.fk} = ? ORDER BY i.id`,
     )
     .all(taskId) as FileRow[];
   return comments.map((c) => ({
@@ -94,29 +108,30 @@ export function listComments(db: DB, taskId: number, user: AuthUser) {
         filename: f.filename,
         mime_type: f.mime_type,
         size: f.size,
-        url: `/api/tasks/${taskId}/comments/${c.id}/files/${f.id}`,
+        url: `/api/${k.route}/${taskId}/comments/${c.id}/files/${f.id}`,
       })),
   }));
 }
 
-export function createComment(db: DB, taskId: number, input: unknown, files: UploadedFile[], user: AuthUser) {
-  assertTask(db, taskId);
+export function createComment(db: DB, kind: CommentKind, taskId: number, input: unknown, files: UploadedFile[], user: AuthUser) {
+  const k = KINDS[kind];
+  assertItem(db, kind, taskId);
   const { body } = bodySchema.parse(input);
   if (!body && files.length === 0) throw badRequest('Escreva um comentário ou anexe um arquivo.');
   validateFiles(files);
-  const dir = taskUploadsDir(taskId);
+  const dir = uploadsDirOf(kind, taskId);
   const written: string[] = [];
   try {
     db.transaction(() => {
       const now = nowIso();
       const commentId = Number(
         db
-          .prepare('INSERT INTO task_comments (task_id, author_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+          .prepare(`INSERT INTO ${k.comments} (${k.fk}, author_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
           .run(taskId, user.id, body, now, now).lastInsertRowid,
       );
       if (files.length) fs.mkdirSync(dir, { recursive: true });
       const insert = db.prepare(
-        `INSERT INTO task_comment_files (comment_id, filename, stored_name, mime_type, size, created_at)
+        `INSERT INTO ${k.files} (comment_id, filename, stored_name, mime_type, size, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
       );
       for (const f of files) {
@@ -131,44 +146,46 @@ export function createComment(db: DB, taskId: number, input: unknown, files: Upl
     for (const w of written) fs.rmSync(w, { force: true });
     throw err;
   }
-  return listComments(db, taskId, user).at(-1);
+  return listComments(db, kind, taskId, user).at(-1);
 }
 
-export function updateComment(db: DB, taskId: number, commentId: number, input: unknown, user: AuthUser) {
-  const c = loadComment(db, taskId, commentId);
+export function updateComment(db: DB, kind: CommentKind, taskId: number, commentId: number, input: unknown, user: AuthUser) {
+  const k = KINDS[kind];
+  const c = loadComment(db, kind, taskId, commentId);
   if (c.author_id !== user.id) throw new HttpError(403, 'Somente quem escreveu pode editar o comentário.');
   const { body } = bodySchema.parse(input);
-  const hasFiles = db.prepare('SELECT 1 FROM task_comment_files WHERE comment_id = ? LIMIT 1').get(commentId);
+  const hasFiles = db.prepare(`SELECT 1 FROM ${k.files} WHERE comment_id = ? LIMIT 1`).get(commentId);
   if (!body && !hasFiles) throw badRequest('O comentário não pode ficar vazio.');
-  db.prepare('UPDATE task_comments SET body = ?, updated_at = ? WHERE id = ?').run(body, nowIso(), commentId);
-  return listComments(db, taskId, user).find((x) => x.id === commentId);
+  db.prepare(`UPDATE ${k.comments} SET body = ?, updated_at = ? WHERE id = ?`).run(body, nowIso(), commentId);
+  return listComments(db, kind, taskId, user).find((x) => x.id === commentId);
 }
 
-export function deleteComment(db: DB, taskId: number, commentId: number, user: AuthUser) {
-  const c = loadComment(db, taskId, commentId);
+export function deleteComment(db: DB, kind: CommentKind, taskId: number, commentId: number, user: AuthUser) {
+  const k = KINDS[kind];
+  const c = loadComment(db, kind, taskId, commentId);
   if (c.author_id !== user.id && user.role !== 'admin') {
     throw new HttpError(403, 'Somente quem escreveu ou um administrador pode excluir o comentário.');
   }
-  const files = db.prepare('SELECT stored_name FROM task_comment_files WHERE comment_id = ?').all(commentId) as {
+  const files = db.prepare(`SELECT stored_name FROM ${k.files} WHERE comment_id = ?`).all(commentId) as {
     stored_name: string;
   }[];
-  db.prepare('DELETE FROM task_comments WHERE id = ?').run(commentId);
-  for (const f of files) fs.rmSync(path.join(taskUploadsDir(taskId), f.stored_name), { force: true });
+  db.prepare(`DELETE FROM ${k.comments} WHERE id = ?`).run(commentId);
+  for (const f of files) fs.rmSync(path.join(uploadsDirOf(kind, taskId), f.stored_name), { force: true });
 }
 
-function commentFile(db: DB, taskId: number, commentId: number, fileId: number) {
-  assertTask(db, taskId);
-  loadComment(db, taskId, commentId);
+function commentFile(db: DB, kind: CommentKind, taskId: number, commentId: number, fileId: number) {
+  assertItem(db, kind, taskId);
+  loadComment(db, kind, taskId, commentId);
   const i = db
-    .prepare('SELECT * FROM task_comment_files WHERE id = ? AND comment_id = ?')
+    .prepare(`SELECT * FROM ${KINDS[kind].files} WHERE id = ? AND comment_id = ?`)
     .get(fileId, commentId) as FileRow | undefined;
   if (!i) throw notFound('Anexo');
-  const full = path.join(taskUploadsDir(taskId), i.stored_name);
+  const full = path.join(uploadsDirOf(kind, taskId), i.stored_name);
   if (!fs.existsSync(full)) throw notFound('Arquivo do anexo');
   return { path: full, mime: i.mime_type, filename: i.filename, inline: INLINE.test(i.mime_type) };
 }
 
-// ---------------- Rotas (/api/tasks/:id/comments) ----------------
+// ---------------- Rotas (/api/tasks/:id/comments e /api/outcomes/:id/comments) ----------------
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -206,22 +223,22 @@ const num = (v: unknown) => {
   return n;
 };
 
-/** Id da tarefa vem da rota-mãe (/tasks/:id/comments). */
+/** Id do item vem da rota-mãe (/tasks/:id/comments ou /outcomes/:id/comments). */
 const taskIdOf = (req: Request) => num((req.params as Record<string, string>).id);
 
-export function commentsRouter(db: DB) {
+export function commentsRouter(db: DB, kind: CommentKind = 'task') {
   const r = Router({ mergeParams: true });
-  r.get('/', (req, res) => res.json(listComments(db, taskIdOf(req), req.user!)));
+  r.get('/', (req, res) => res.json(listComments(db, kind, taskIdOf(req), req.user!)));
   r.post('/', receiveFiles, (req, res) => {
-    res.status(201).json(createComment(db, taskIdOf(req), req.body ?? {}, filesOf(req), req.user!));
+    res.status(201).json(createComment(db, kind, taskIdOf(req), req.body ?? {}, filesOf(req), req.user!));
   });
-  r.put('/:cid', (req, res) => res.json(updateComment(db, taskIdOf(req), num(req.params.cid), req.body, req.user!)));
+  r.put('/:cid', (req, res) => res.json(updateComment(db, kind, taskIdOf(req), num(req.params.cid), req.body, req.user!)));
   r.delete('/:cid', (req, res) => {
-    deleteComment(db, taskIdOf(req), num(req.params.cid), req.user!);
+    deleteComment(db, kind, taskIdOf(req), num(req.params.cid), req.user!);
     res.status(204).end();
   });
   r.get('/:cid/files/:fid', (req, res, next) => {
-    const file = commentFile(db, taskIdOf(req), num(req.params.cid), num(req.params.fid));
+    const file = commentFile(db, kind, taskIdOf(req), num(req.params.cid), num(req.params.fid));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     // Imagens, PDF e vídeos abrem no navegador; Word, Excel etc. são baixados.

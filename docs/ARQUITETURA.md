@@ -106,6 +106,10 @@ outcome muda de épico). Uma tarefa pode estar ligada diretamente a um épico se
   (`nosniff`, CSP restritiva; imagens/PDF/vídeos abrem no navegador, o resto é baixado). Links são
   reconhecidos no frontend (só http/https). Excluir o comentário apaga os anexos; esvaziar a lixeira
   apaga a pasta da tarefa.
+- **Comentários (outcomes):** mesma estrutura em `outcome_comments` / `outcome_comment_files`
+  (migration `017`), rotas `/api/outcomes/:id/comments`, anexos em `UPLOADS_DIR/outcomes/<id>/`.
+  O módulo `server/src/modules/comments.ts` é um só, configurado por tipo (`'task' | 'outcome'`);
+  no frontend, o componente `Comments` recebe `{ kind, id }`.
 - **Ordem do quadro (tarefas):** `board_position` (número real) define a ordem dentro de cada coluna;
   menor fica mais acima. `PATCH /api/tasks/:id/position` com `{status_id, before_id}` coloca a tarefa
   antes de `before_id` (ou no fim, se vazio), usando o ponto médio entre as vizinhas e renumerando a

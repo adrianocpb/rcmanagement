@@ -8,6 +8,7 @@ import { horizonSchema } from '../lib/horizons.js';
 import { moveItem, placement } from '../lib/board.js';
 import { flagEvents, setFlag } from '../lib/flags.js';
 import { trashOutcome } from './trash.js';
+import { commentsRouter } from './comments.js';
 import { badRequest, idParam, notFound } from '../lib/http.js';
 import { nowIso } from '../lib/time.js';
 import {
@@ -64,7 +65,8 @@ const OUTCOME_SELECT = `
          (SELECT COUNT(*) FROM tasks t JOIN statuses s ON s.id = t.status_id
            WHERE t.outcome_id = o.id AND t.deleted_at IS NULL AND s.is_cancel_status = 0) AS tasks_count,
          (SELECT COUNT(*) FROM tasks t JOIN statuses s ON s.id = t.status_id
-           WHERE t.outcome_id = o.id AND t.deleted_at IS NULL AND s.is_completion_status = 1) AS tasks_done
+           WHERE t.outcome_id = o.id AND t.deleted_at IS NULL AND s.is_completion_status = 1) AS tasks_done,
+         (SELECT COUNT(*) FROM outcome_comments c WHERE c.outcome_id = o.id) AS comments_count
     FROM outcomes o
     JOIN epics e ON e.id = o.epic_id
     LEFT JOIN users u ON u.id = o.owner_id
@@ -155,6 +157,9 @@ export function outcomesRouter(db: DB) {
       }),
     );
   });
+
+  // Comentários (texto e anexos) do outcome.
+  r.use('/:id/comments', commentsRouter(db, 'outcome'));
 
   r.get('/:id', (req, res) => {
     res.json(getOutcome(db, idParam(req)));

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { taskUploadsDir } from '../src/modules/comments.js';
+import { taskUploadsDir, uploadsDirOf } from '../src/modules/comments.js';
 import { setup } from './helpers.js';
 
 let ctx: Awaited<ReturnType<typeof setup>>;
@@ -97,6 +97,35 @@ describe('comentários das tarefas', () => {
     await ctx.agent.delete(`/api/tasks/${taskId}`).expect(204);
     await ctx.agent.get(url()).expect(404); // tarefa na lixeira
     await ctx.agent.delete('/api/tasks/trash').expect(200);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+});
+
+describe('comentários dos outcomes', () => {
+  it('cria com anexo, conta no outcome, baixa o arquivo e remove a pasta ao excluir definitivamente', async () => {
+    const e = (await ctx.agent.post('/api/epics').send({ name: 'Épico C' }).expect(201)).body;
+    const o = (await ctx.agent.post('/api/outcomes').send({ name: 'Outcome C', epic_id: e.id }).expect(201)).body;
+    const base = `/api/outcomes/${o.id}/comments`;
+    const c = (
+      await ctx.userAgent.post(base).field('body', 'Ata da reunião').attach('files', Buffer.from('%PDF-1.4'), 'ata.pdf').expect(201)
+    ).body;
+    expect(c.author_name).toBe('Maria');
+    expect(c.attachments[0].url).toBe(`${base}/${c.id}/files/${c.attachments[0].id}`);
+    expect((await ctx.agent.get(`/api/outcomes/${o.id}`).expect(200)).body.comments_count).toBe(1);
+    const file = await ctx.agent.get(c.attachments[0].url).expect(200);
+    expect(file.headers['content-type']).toContain('application/pdf');
+
+    await ctx.agent.put(`${base}/${c.id}`).send({ body: 'Editado' }).expect(403); // só o autor edita
+    expect((await ctx.userAgent.put(`${base}/${c.id}`).send({ body: 'Ata revisada' }).expect(200)).body.body).toBe('Ata revisada');
+    await ctx.agent.get('/api/outcomes/999999/comments').expect(404);
+    // comentários de tarefa e de outcome não se misturam
+    expect((await ctx.agent.get(url()).expect(200)).body).toHaveLength(0);
+
+    const dir = uploadsDirOf('outcome', o.id);
+    expect(fs.existsSync(dir)).toBe(true);
+    await ctx.agent.delete(`/api/outcomes/${o.id}`).expect(204);
+    await ctx.agent.get(base).expect(404); // na lixeira
+    await ctx.agent.delete(`/api/trash/outcome/${o.id}`).expect(204);
     expect(fs.existsSync(dir)).toBe(false);
   });
 });

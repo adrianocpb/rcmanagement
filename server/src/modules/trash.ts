@@ -12,6 +12,7 @@ import { config } from '../config.js';
 import type { DB } from '../db/connection.js';
 import { requireAdmin } from '../lib/auth.js';
 import { deleteFlagEvents } from '../lib/flags.js';
+import { removeUploads } from './comments.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { nowIso } from '../lib/time.js';
 import { listTrash as listTaskTrash, purgeTask, purgeTrash as purgeTaskTrash, restoreTask } from './tasks/service.js';
@@ -78,6 +79,7 @@ function purgeOutcomes(db: DB, ids: number[]) {
     del.run(id);
   }
   deleteFlagEvents(db, 'outcome', ids);
+  removeUploads('outcome', ids);
 }
 
 function purgeEpics(db: DB, ids: number[]) {

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Flag, Pencil, Plus, Target } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Flag, MessageSquare, Pencil, Plus, Target } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Board, BoardCard, byBoardPosition } from '../components/Board';
@@ -8,6 +8,7 @@ import { HorizonFilter, HorizonSelect } from '../components/HorizonSelect';
 import { boardOrderKey, StatusSelect } from '../components/StatusSelect';
 import { ICE_SORT_OPTIONS, IceBadge, IceFields, IceStrip, sortByIce, type IceSortKey } from '../components/Ice';
 import { FlagBadge, FlagControl, FlagEventText } from '../components/Flag';
+import { Comments } from '../components/TaskComments';
 import { OriginRequestCard } from '../components/Requests';
 import { TrashButton } from '../components/TrashButton';
 import { TaskTable } from '../components/TaskTable';
@@ -137,6 +138,11 @@ function OutcomeBoardCard({ outcome: o, overlay }: { outcome: Outcome; overlay?:
         </span>
         <IceBadge score={o.ice_score} compact />
         <FlagBadge item={o} />
+        {o.comments_count > 0 && (
+          <span className="inline-flex items-center gap-0.5" title={`${o.comments_count} comentário(s)`}>
+            <MessageSquare size={12} /> {o.comments_count}
+          </span>
+        )}
         {!o.active && <span className="ml-auto">Inativo</span>}
       </div>
     </BoardCard>
@@ -400,6 +406,11 @@ export function OutcomeDetailPage() {
         </button>
       </div>
       {tasks ? <TaskTable tasks={tasks} hide={['outcome']} /> : <Spinner />}
+
+      <div className="card mt-6 p-5">
+        <h2 className="mb-4 font-semibold text-slate-900">Comentários{o.comments_count ? ` (${o.comments_count})` : ''}</h2>
+        <Comments target={{ kind: 'outcome', id: o.id }} />
+      </div>
       {editing && <OutcomeFormModal outcome={o} onClose={() => setEditing(false)} />}
     </div>
   );
