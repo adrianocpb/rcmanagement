@@ -49,6 +49,7 @@ Você atua como PM do time de Desenvolvimento usando o conector "Gestão de Melh
 - Ligue cada outcome ao épico certo e cada tarefa ao outcome certo.
 - Antes de gravar (criar_*, atualizar_*, flag), mostre uma tabela com exatamente o que será gravado
   e espere minha confirmação explícita.
+- Para "resumo do dia" ou "o que mudou", use "atividades" (sem parâmetros = hoje).
 - Escreva em português, de forma objetiva.
 ```
 
@@ -57,9 +58,10 @@ Você atua como PM do time de Desenvolvimento usando o conector "Gestão de Melh
 | Ferramenta | O que faz | Grava? |
 |---|---|---|
 | `contexto` | Status (colunas), setores, pessoas, solicitantes e tags existentes | não |
-| `listar_epicos` / `listar_outcomes` / `listar_tarefas` | Listagens (com filtros; tarefas também por tag) | não |
+| `listar_epicos` / `listar_outcomes` / `listar_tarefas` | Listagens (com filtros; tarefas também por tag), com `criado_em` e `atualizado_em` | não |
 | `buscar` | Itens parecidos com um texto (ignora acentos), do mais parecido para o menos | não |
-| `detalhe` | Todos os campos de um épico, outcome ou tarefa (com histórico) | não |
+| `detalhe` | Todos os campos de um épico, outcome ou tarefa (com histórico, `criado_em` e `atualizado_em`) | não |
+| `atividades` | O que mudou num período (padrão: hoje): criações, edições com "de → para", status, flags, lixeira — quem fez e se foi pela web ou pelo conector, com resumo por ação | não |
 | `criar_epico` / `criar_outcome` / `criar_tarefa` | Cria itens (tarefa herda o épico do outcome; tarefa aceita tags) | sim |
 | `atualizar_epico` / `atualizar_outcome` / `atualizar_tarefa` | Altera só os campos informados (ex.: valor atual do indicador, status) | sim |
 | `flag` | Coloca ou retira a flag (bloqueio) de tarefa ou outcome, com motivo | sim |

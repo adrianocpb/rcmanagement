@@ -18,7 +18,8 @@ import type { DB } from '../db/connection.js';
 import type { AuthUser } from '../lib/auth.js';
 import { setFlag } from '../lib/flags.js';
 import { HttpError, notFound } from '../lib/http.js';
-import { nowIso } from '../lib/time.js';
+import { nowIso, toLocalIso } from '../lib/time.js';
+import { listActivity, runAsActor } from './activity.js';
 import { OUTCOME_COLORS } from '../lib/colors.js';
 import { HORIZONS } from '../lib/horizons.js';
 import { createEpic, getEpic, listEpics, updateEpic } from './epics.js';
@@ -36,11 +37,23 @@ Boas práticas:
 2. Antes de criar qualquer item, use "buscar" para verificar se já existe algo igual ou parecido.
 3. Ligue cada outcome ao épico certo e cada tarefa ao outcome certo (a tarefa herda o épico do outcome).
 4. Antes de chamar uma ferramenta que grava (criar_*, atualizar_*, flag), mostre ao usuário exatamente o que
-   será gravado e espere a confirmação dele.`;
+   será gravado e espere a confirmação dele.
+5. Para saber O QUE MUDOU em um período (ex.: "resumo do dia", "o que fiz hoje", "o que mudou esta semana"),
+   use "atividades": é o log de tudo o que foi criado, editado, movido de status, marcado com flag, enviado à
+   lixeira, restaurado ou excluído, pela web ou por este conector, com quem fez e o "de → para" de cada campo.
+   Sem parâmetros, traz o dia de hoje (00:00 até agora, horário de São Paulo). As listagens e o "detalhe"
+   também trazem criado_em e atualizado_em de cada item.
+Datas e horas são no fuso America/Sao_Paulo.`;
 
 // ---------------- Formatação compacta das respostas ----------------
 
 type Row = Record<string, unknown>;
+
+/** Criação e última alteração, em horário de São Paulo. */
+const stamps = (r: Row) => ({
+  criado_em: toLocalIso(r.created_at as string | null),
+  atualizado_em: toLocalIso(r.updated_at as string | null),
+});
 
 const epicSummary = (e: Row) => ({
   id: e.id,
@@ -52,6 +65,7 @@ const epicSummary = (e: Row) => ({
   outcomes: e.outcomes_count,
   tarefas_concluidas: `${e.tasks_done}/${e.tasks_count}`,
   ativo: !!e.active,
+  ...stamps(e),
 });
 
 const outcomeSummary = (o: Row) => ({
@@ -66,8 +80,9 @@ const outcomeSummary = (o: Row) => ({
     : null,
   tarefas_concluidas: `${o.tasks_done}/${o.tasks_count}`,
   ice_score: o.ice_score,
-  flag: o.flagged_at ? { desde: o.flagged_at, motivo: o.flag_reason } : null,
+  flag: o.flagged_at ? { desde: toLocalIso(o.flagged_at as string), motivo: o.flag_reason } : null,
   ativo: !!o.active,
+  ...stamps(o),
 });
 
 const taskSummary = (t: Row) => ({
@@ -83,7 +98,8 @@ const taskSummary = (t: Row) => ({
   tags: ((t.tags as { name: string }[] | undefined) ?? []).map((g) => g.name),
   conclusao_prevista: t.planned_end_date,
   atrasada: !!t.is_overdue,
-  flag: t.flagged_at ? { desde: t.flagged_at, motivo: t.flag_reason } : null,
+  flag: t.flagged_at ? { desde: toLocalIso(t.flagged_at as string), motivo: t.flag_reason } : null,
+  ...stamps(t),
 });
 
 // ---------------- Busca por semelhança (evitar duplicados) ----------------
@@ -349,12 +365,44 @@ export function buildMcpServer(db: DB, user: AuthUser) {
     'detalhe',
     {
       title: 'Detalhe de um item',
-      description: 'Todos os campos de um épico, outcome ou tarefa (inclui histórico de status e de flags da tarefa).',
+      description:
+        'Todos os campos de um épico, outcome ou tarefa (inclui histórico de status e de flags da tarefa), com criado_em e atualizado_em. Para o que mudou em um período, use "atividades".',
       inputSchema: { tipo: z.enum(['epico', 'outcome', 'tarefa']), id },
       annotations: READ,
     },
     ({ tipo, id: itemId }) =>
-      run(() => (tipo === 'epico' ? getEpic(db, itemId) : tipo === 'outcome' ? getOutcome(db, itemId) : getTask(db, itemId))),
+      run(() => {
+        const item = (tipo === 'epico' ? getEpic(db, itemId) : tipo === 'outcome' ? getOutcome(db, itemId) : getTask(db, itemId)) as Row;
+        return { ...stamps(item), ...item };
+      }),
+  );
+
+  server.registerTool(
+    'atividades',
+    {
+      title: 'Atividades (o que mudou)',
+      description:
+        'Log do que foi criado, editado, mudou de status, recebeu/perdeu flag, foi para a lixeira, restaurado ou excluído em épicos, outcomes e tarefas — pela web ou por este conector. É a forma de saber o que mudou em um período (ex.: resumo do dia). Ordem cronológica, com "de → para" de cada campo, quem fez, origem e um resumo com contagens. Sem parâmetros: hoje, de 00:00 até agora (horário de São Paulo).',
+      inputSchema: {
+        desde: z
+          .string()
+          .max(40)
+          .optional()
+          .describe('Início (AAAA-MM-DD ou AAAA-MM-DDTHH:MM). Sem fuso = horário de São Paulo. Padrão: hoje 00:00'),
+        ate: z
+          .string()
+          .max(40)
+          .optional()
+          .describe('Fim, inclusivo (AAAA-MM-DD = o dia todo; AAAA-MM-DDTHH:MM = até o fim desse minuto). Padrão: agora'),
+        entidade_tipo: z.enum(['epico', 'outcome', 'tarefa']).optional(),
+        entidade_id: id.optional().describe('Somente este item (use com entidade_tipo)'),
+        usuario_id: id.optional().describe('Somente ações desta pessoa (ver "contexto")'),
+        origem: z.enum(['web', 'mcp', 'sistema', 'historico']).optional().describe('web = interface; mcp = este conector; sistema = rotinas automáticas; historico = carga inicial'),
+        limite: z.number().int().min(1).max(1000).optional().describe('Máximo de eventos (padrão 200)'),
+      },
+      annotations: READ,
+    },
+    (a) => run(() => listActivity(db, sent(a))),
   );
 
   // ---------- Escrita ----------
@@ -496,8 +544,11 @@ export function mcpHandler(db: DB) {
       void transport.close();
       void server.close();
     });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
+    // Log de atividades: o que for gravado aqui fica em nome do dono do token, origem "mcp".
+    await runAsActor({ userId: user.id, origin: 'mcp' }, async () => {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    });
   };
 }
 

@@ -16,6 +16,9 @@ Sistema web interno (MVP) para acompanhar as entregas da área de Desenvolviment
   tarefas — cards do Kanban, lista e detalhe.
 - **Comentários nas tarefas e nos outcomes**: texto com links clicáveis e até 5 anexos por comentário (10 MB no
   total) — imagens (inclusive prints colados com Ctrl+V), PDF, Word, Excel, PowerPoint, CSV, TXT e vídeos. Quem escreveu edita e exclui; o administrador exclui qualquer um.
+- **Log de atividades**: toda criação, edição (com "de → para" de cada campo), troca de status, flag,
+  lixeira, restauração e exclusão de épicos, outcomes e tarefas fica registrada, com quem fez e se foi
+  pela web ou pelo conector do Claude (ferramenta `atividades`, ex.: "resumo do dia").
 - **Ordem do quadro**: no Kanban, arraste os cards para definir a ordem dentro de cada coluna (o PO
   prioriza e quem executa puxa o primeiro). Também dá para ordenar por prioridade e prazo, conclusão
   prevista ou data de criação.

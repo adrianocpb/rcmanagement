@@ -9,6 +9,7 @@ import { moveItem, placement } from '../lib/board.js';
 import { flagEvents, setFlag } from '../lib/flags.js';
 import { trashOutcome } from './trash.js';
 import { commentsRouter } from './comments.js';
+import { logCreated, tracked } from './activity.js';
 import { badRequest, idParam, notFound } from '../lib/http.js';
 import { nowIso } from '../lib/time.js';
 import {
@@ -95,6 +96,7 @@ export function createOutcome(db: DB, input: unknown) {
       d.indicator_name, d.indicator_unit, d.baseline_value, d.target_value, d.current_value, d.ice_impact,
       d.ice_confidence, d.ice_ease, +d.active, d.color ?? nextColor(db), d.horizon ?? null, now, now,
     );
+  logCreated(db, 'outcome', Number(info.lastInsertRowid));
   return db.prepare(`${OUTCOME_SELECT} WHERE o.deleted_at IS NULL AND o.id = ?`).get(info.lastInsertRowid) as { id: number } & Record<string, unknown>;
 }
 
@@ -128,7 +130,7 @@ export function updateOutcome(db: DB, id: number, input: unknown) {
   const d = schema.parse(input);
   assertEpic(db, d.epic_id);
   const p = placement(db, 'outcomes', d.status_id, current);
-  db.transaction(() => {
+  tracked(db, 'outcome', id, () => {
     db.prepare(
       `UPDATE outcomes SET epic_id = ?, name = ?, description = ?, owner_id = ?, status_id = ?, board_position = ?,
                            start_date = ?, target_date = ?, indicator_name = ?, indicator_unit = ?, baseline_value = ?,
@@ -142,7 +144,7 @@ export function updateOutcome(db: DB, id: number, input: unknown) {
     );
     // Mantém a coerência Épico → Outcome → Tarefa se o outcome mudar de épico.
     db.prepare('UPDATE tasks SET epic_id = ? WHERE outcome_id = ?').run(d.epic_id, id);
-  })();
+  });
   return db.prepare(`${OUTCOME_SELECT} WHERE o.deleted_at IS NULL AND o.id = ?`).get(id) as { id: number } & Record<string, unknown>;
 }
 

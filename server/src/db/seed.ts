@@ -13,6 +13,7 @@ import { OUTCOME_COLORS } from '../lib/colors.js';
 import { setTaskTags } from '../modules/tags.js';
 import { fillMissingBoardPositions } from '../modules/tasks/service.js';
 import { migrate, openDatabase, type DB } from './connection.js';
+import { BACKFILL_ACTIVITY_SQL } from './migrations.js';
 
 type StatusKey = 'backlog' | 'priorizado' | 'dev' | 'validacao' | 'concluido';
 
@@ -291,6 +292,9 @@ export function seedDemo(db: DB, now = new Date()) {
     null,
     sectors['Comercial'], users.Carla, 'recusada', 'Fora do escopo da área de melhorias; decisão da Diretoria para 2027.', users.Admin, reqAt(15), null, null, reqAt(20), reqAt(15),
   );
+
+  // Log de atividades a partir do histórico gerado acima (criação, status, flags).
+  db.exec(BACKFILL_ACTIVITY_SQL);
 
   return { tasks: tasks.length };
 }

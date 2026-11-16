@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import type { DB } from '../db/connection.js';
 import { badRequest, notFound } from './http.js';
+import { logAction, type Changes } from '../modules/activity.js';
 
 export type FlagEntity = 'task' | 'outcome';
 const TABLE: Record<FlagEntity, string> = { task: 'tasks', outcome: 'outcomes' };
@@ -20,8 +21,8 @@ export const flagSchema = z.object({
 export function setFlag(db: DB, type: FlagEntity, id: number, input: unknown, userId: number, now: string) {
   const { flagged, note } = flagSchema.parse(input);
   const table = TABLE[type];
-  const row = db.prepare(`SELECT flagged_at FROM ${table} WHERE id = ? AND deleted_at IS NULL`).get(id) as
-    | { flagged_at: string | null }
+  const row = db.prepare(`SELECT flagged_at, flag_reason FROM ${table} WHERE id = ? AND deleted_at IS NULL`).get(id) as
+    | { flagged_at: string | null; flag_reason: string | null }
     | undefined;
   if (!row) throw notFound(LABEL[type]);
   if (flagged && row.flagged_at) throw badRequest('Este item já está com flag.');
@@ -37,6 +38,11 @@ export function setFlag(db: DB, type: FlagEntity, id: number, input: unknown, us
     db.prepare('INSERT INTO flag_events (entity_type, entity_id, action, note, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
       type, id, flagged ? 'add' : 'remove', note ?? null, userId, now,
     );
+    const changes: Changes = {};
+    if (flagged && note) changes.motivo = { de: null, para: note };
+    if (!flagged && row.flag_reason) changes.motivo = { de: row.flag_reason, para: null };
+    if (!flagged && note) changes.observacao = { de: null, para: note };
+    logAction(db, type === 'task' ? 'tarefa' : 'outcome', id, flagged ? 'flag_adicionada' : 'flag_removida', changes, userId);
   })();
 }
 

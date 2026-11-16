@@ -116,3 +116,19 @@ export function isValidDate(s: string): boolean {
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
+
+/**
+ * Instante em horário local do fuso da aplicação, com o deslocamento explícito
+ * (ex.: "2026-11-16T14:32:05-03:00"). Usado nas respostas para pessoas e para o Claude.
+ */
+export function toLocalIso(instant: string | Date | null | undefined, tz = config.timezone): string | null {
+  if (instant == null) return null;
+  const d = typeof instant === 'string' ? new Date(instant) : instant;
+  if (Number.isNaN(d.getTime())) return null;
+  const p = zonedParts(d, tz);
+  const off = Math.round(tzOffsetMs(d, tz) / 60_000);
+  const sign = off < 0 ? '-' : '+';
+  const abs = Math.abs(off);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}

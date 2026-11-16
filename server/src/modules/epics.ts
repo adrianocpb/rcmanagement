@@ -5,6 +5,7 @@ import type { DB } from '../db/connection.js';
 import { requireAdmin } from '../lib/auth.js';
 import { moveItem, placement } from '../lib/board.js';
 import { trashEpic } from './trash.js';
+import { logCreated, tracked } from './activity.js';
 import { idParam, notFound } from '../lib/http.js';
 import { nowIso } from '../lib/time.js';
 import { horizonSchema } from '../lib/horizons.js';
@@ -52,6 +53,7 @@ export function createEpic(db: DB, input: unknown) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(d.name, d.description, d.okr, d.owner_id, p.status_id, p.board_position, d.start_date, d.end_date, +d.active, d.horizon ?? null, now, now);
+  logCreated(db, 'epico', Number(info.lastInsertRowid));
   return db.prepare(`${EPIC_SELECT} WHERE e.deleted_at IS NULL AND e.id = ?`).get(info.lastInsertRowid) as { id: number } & Record<string, unknown>;
 }
 
@@ -77,13 +79,13 @@ export function updateEpic(db: DB, id: number, input: unknown) {
   if (!current) throw notFound('Épico');
   const d = schema.parse(input);
   const p = placement(db, 'epics', d.status_id, current);
-  db.prepare(
+  tracked(db, 'epico', id, () => db.prepare(
     `UPDATE epics SET name = ?, description = ?, okr = ?, owner_id = ?, status_id = ?, board_position = ?, start_date = ?,
                       end_date = ?, active = ?, horizon = ?, updated_at = ? WHERE id = ?`,
   ).run(
     d.name, d.description, d.okr, d.owner_id, p.status_id, p.board_position, d.start_date, d.end_date, +d.active,
     d.horizon === undefined ? current.horizon : d.horizon, nowIso(), id,
-  );
+  ));
   return db.prepare(`${EPIC_SELECT} WHERE e.deleted_at IS NULL AND e.id = ?`).get(id) as { id: number } & Record<string, unknown>;
 }
 

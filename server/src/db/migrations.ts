@@ -5,6 +5,61 @@
  */
 import { legacyStatusToColumnSql } from '../lib/board.js';
 
+/**
+ * Carga inicial do log de atividades a partir do que já existia: criação de épicos e outcomes,
+ * histórico de status das tarefas, flags e itens hoje na lixeira (origem "historico").
+ * Só roda em banco sem eventos (migration 018 e seed).
+ */
+export const BACKFILL_ACTIVITY_SQL = `
+INSERT INTO activity_log (occurred_at, entity_type, entity_id, entity_title, context, action, changes, user_id, user_name, origin)
+SELECT occurred_at, entity_type, entity_id, entity_title, context, action, changes, user_id, user_name, 'historico' FROM (
+  SELECT ep.created_at AS occurred_at, 'epico' AS entity_type, ep.id AS entity_id, ep.name AS entity_title, NULL AS context,
+         'criado' AS action, NULL AS changes, NULL AS user_id, NULL AS user_name
+    FROM epics ep
+  UNION ALL
+  SELECT o.created_at, 'outcome', o.id, o.name, json_object('epico', e.name), 'criado', NULL, NULL, NULL
+    FROM outcomes o JOIN epics e ON e.id = o.epic_id
+  UNION ALL
+  SELECT h.changed_at, 'tarefa', t.id, t.title,
+         CASE WHEN e.name IS NULL AND o.name IS NULL THEN NULL
+              WHEN o.name IS NULL THEN json_object('epico', e.name)
+              ELSE json_object('epico', e.name, 'outcome', o.name) END,
+         CASE WHEN h.from_status_id IS NULL THEN 'criado' ELSE 'status_alterado' END,
+         json_object('status', json_object('de', sf.name, 'para', st.name)), h.changed_by, u.name
+    FROM task_status_history h
+    JOIN tasks t ON t.id = h.task_id
+    LEFT JOIN epics e ON e.id = t.epic_id
+    LEFT JOIN outcomes o ON o.id = t.outcome_id
+    LEFT JOIN statuses sf ON sf.id = h.from_status_id
+    LEFT JOIN statuses st ON st.id = h.to_status_id
+    LEFT JOIN users u ON u.id = h.changed_by
+  UNION ALL
+  SELECT f.created_at, CASE f.entity_type WHEN 'task' THEN 'tarefa' ELSE 'outcome' END, f.entity_id,
+         COALESCE(t.title, o.name), NULL,
+         CASE f.action WHEN 'add' THEN 'flag_adicionada' ELSE 'flag_removida' END,
+         CASE WHEN f.note IS NULL THEN NULL
+              WHEN f.action = 'add' THEN json_object('motivo', json_object('de', NULL, 'para', f.note))
+              ELSE json_object('observacao', json_object('de', NULL, 'para', f.note)) END,
+         f.user_id, u.name
+    FROM flag_events f
+    LEFT JOIN tasks t ON f.entity_type = 'task' AND t.id = f.entity_id
+    LEFT JOIN outcomes o ON f.entity_type = 'outcome' AND o.id = f.entity_id
+    LEFT JOIN users u ON u.id = f.user_id
+   WHERE COALESCE(t.title, o.name) IS NOT NULL
+  UNION ALL
+  SELECT t.deleted_at, 'tarefa', t.id, t.title, NULL, 'movido_lixeira', NULL, t.deleted_by, u.name
+    FROM tasks t LEFT JOIN users u ON u.id = t.deleted_by WHERE t.deleted_at IS NOT NULL
+  UNION ALL
+  SELECT o.deleted_at, 'outcome', o.id, o.name, NULL, 'movido_lixeira', NULL, o.deleted_by, u.name
+    FROM outcomes o LEFT JOIN users u ON u.id = o.deleted_by WHERE o.deleted_at IS NOT NULL
+  UNION ALL
+  SELECT ep.deleted_at, 'epico', ep.id, ep.name, NULL, 'movido_lixeira', NULL, ep.deleted_by, u.name
+    FROM epics ep LEFT JOIN users u ON u.id = ep.deleted_by WHERE ep.deleted_at IS NOT NULL
+)
+WHERE NOT EXISTS (SELECT 1 FROM activity_log)
+ORDER BY occurred_at;
+`;
+
 export const migrations: {
   id: string;
   sql: string;
@@ -418,4 +473,29 @@ CREATE TABLE outcome_comment_files (
 CREATE INDEX idx_outcome_comment_files_comment ON outcome_comment_files(comment_id);
 `,
   },
+  {
+    // Log de atividades (auditoria) de épicos, outcomes e tarefas + carga inicial a partir do histórico.
+    id: '018_activity_log',
+    sql: `
+CREATE TABLE activity_log (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  occurred_at  TEXT    NOT NULL,                 -- instante UTC
+  entity_type  TEXT    NOT NULL CHECK (entity_type IN ('epico', 'outcome', 'tarefa')),
+  entity_id    INTEGER NOT NULL,                 -- sem FK: o log sobrevive à exclusão do item
+  entity_title TEXT    NOT NULL,                 -- título no momento do evento
+  context      TEXT,                             -- JSON {epico, outcome} no momento do evento
+  action       TEXT    NOT NULL CHECK (action IN ('criado', 'editado', 'status_alterado', 'flag_adicionada',
+                                                   'flag_removida', 'movido_lixeira', 'restaurado', 'excluido')),
+  changes      TEXT,                             -- JSON {campo: {de, para}}
+  user_id      INTEGER,
+  user_name    TEXT,
+  origin       TEXT    NOT NULL CHECK (origin IN ('web', 'mcp', 'sistema', 'historico'))
+);
+CREATE INDEX idx_activity_when   ON activity_log(occurred_at);
+CREATE INDEX idx_activity_entity ON activity_log(entity_type, entity_id, occurred_at);
+CREATE INDEX idx_activity_user   ON activity_log(user_id, occurred_at);
+${BACKFILL_ACTIVITY_SQL}
+`,
+  },
 ];
+

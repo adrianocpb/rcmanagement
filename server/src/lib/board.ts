@@ -4,6 +4,7 @@
  * para entre dois outros grava a média das posições vizinhas; se não sobrar espaço, a coluna é
  * renumerada em passos iguais.
  */
+import { tracked } from '../modules/activity.js';
 import { z } from 'zod';
 import type { DB } from '../db/connection.js';
 import { badRequest } from './http.js';
@@ -81,10 +82,11 @@ export function moveItem(db: DB, table: 'epics' | 'outcomes', id: number, input:
   const { status_id, before_id } = moveSchema.parse(input);
   if (before_id === id) throw badRequest('Posição inválida.');
   assertStatus(db, status_id);
-  db.transaction(() => {
+  // Só a troca de coluna entra no log de atividades (reordenar dentro da coluna não muda o item).
+  tracked(db, table === 'epics' ? 'epico' : 'outcome', id, () => {
     const pos = positionBefore(db, table, id, status_id, before_id);
     db.prepare(`UPDATE ${table} SET status_id = ?, board_position = ?, updated_at = ? WHERE id = ?`).run(status_id, pos, now, id);
-  })();
+  });
 }
 
 export function assertStatus(db: DB, id: number) {

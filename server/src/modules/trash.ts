@@ -13,6 +13,7 @@ import type { DB } from '../db/connection.js';
 import { requireAdmin } from '../lib/auth.js';
 import { deleteFlagEvents } from '../lib/flags.js';
 import { removeUploads } from './comments.js';
+import { logAction } from './activity.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { nowIso } from '../lib/time.js';
 import { listTrash as listTaskTrash, purgeTask, purgeTrash as purgeTaskTrash, restoreTask } from './tasks/service.js';
@@ -26,6 +27,7 @@ export function trashOutcome(db: DB, id: number, userId: number, now = nowIso())
     .prepare('UPDATE outcomes SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
     .run(now, userId, now, id);
   if (info.changes === 0) throw notFound('Outcome');
+  logAction(db, 'outcome', id, 'movido_lixeira', null, userId);
 }
 
 export function trashEpic(db: DB, id: number, userId: number, now = nowIso()) {
@@ -34,9 +36,12 @@ export function trashEpic(db: DB, id: number, userId: number, now = nowIso()) {
       .prepare('UPDATE epics SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
       .run(now, userId, now, id);
     if (info.changes === 0) throw notFound('Épico');
+    const outcomeIds = (db.prepare('SELECT id FROM outcomes WHERE epic_id = ? AND deleted_at IS NULL').all(id) as { id: number }[]).map((r) => r.id);
     db.prepare('UPDATE outcomes SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE epic_id = ? AND deleted_at IS NULL').run(
       now, userId, now, id,
     );
+    logAction(db, 'epico', id, 'movido_lixeira', null, userId);
+    for (const o of outcomeIds) logAction(db, 'outcome', o, 'movido_lixeira', null, userId); // junto com o épico
   })();
 }
 
@@ -51,7 +56,10 @@ function restoreOutcome(db: DB, id: number) {
     .get(id) as { epic_deleted_at: string | null; epic_name: string } | undefined;
   if (!o) throw notFound('Outcome na lixeira');
   if (o.epic_deleted_at) throw badRequest(`O épico "${o.epic_name}" também está na lixeira: restaure o épico primeiro.`);
-  db.prepare('UPDATE outcomes SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?').run(nowIso(), id);
+  db.transaction(() => {
+    db.prepare('UPDATE outcomes SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?').run(nowIso(), id);
+    logAction(db, 'outcome', id, 'restaurado');
+  })();
 }
 
 function restoreEpic(db: DB, id: number) {
@@ -62,10 +70,15 @@ function restoreEpic(db: DB, id: number) {
   const now = nowIso();
   db.transaction(() => {
     // Os outcomes excluídos junto com o épico (mesmo instante) voltam com ele.
+    const outcomeIds = (db.prepare('SELECT id FROM outcomes WHERE epic_id = ? AND deleted_at = ?').all(id, e.deleted_at) as { id: number }[]).map(
+      (r) => r.id,
+    );
     db.prepare('UPDATE outcomes SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE epic_id = ? AND deleted_at = ?').run(
       now, id, e.deleted_at,
     );
     db.prepare('UPDATE epics SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?').run(now, id);
+    logAction(db, 'epico', id, 'restaurado');
+    for (const o of outcomeIds) logAction(db, 'outcome', o, 'restaurado');
   })();
 }
 
@@ -75,6 +88,7 @@ function purgeOutcomes(db: DB, ids: number[]) {
   const unlink = db.prepare('UPDATE tasks SET outcome_id = NULL WHERE outcome_id = ?');
   const del = db.prepare('DELETE FROM outcomes WHERE id = ?');
   for (const id of ids) {
+    logAction(db, 'outcome', id, 'excluido'); // antes de apagar: o título fica no log
     unlink.run(id);
     del.run(id);
   }
@@ -86,6 +100,7 @@ function purgeEpics(db: DB, ids: number[]) {
   for (const id of ids) {
     const outcomeIds = (db.prepare('SELECT id FROM outcomes WHERE epic_id = ?').all(id) as { id: number }[]).map((r) => r.id);
     purgeOutcomes(db, outcomeIds);
+    logAction(db, 'epico', id, 'excluido');
     db.prepare('UPDATE tasks SET epic_id = NULL WHERE epic_id = ?').run(id);
     db.prepare('DELETE FROM epics WHERE id = ?').run(id);
   }

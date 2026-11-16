@@ -20,6 +20,7 @@ import { tasksRouter } from './modules/tasks/router.js';
 import { trashRouter } from './modules/trash.js';
 import { integrationsRouter } from './modules/integrations.js';
 import { mcpHandler, mcpMethodNotAllowed } from './modules/mcp.js';
+import { activityRouter, runAsActor } from './modules/activity.js';
 import { usersRouter } from './modules/users.js';
 
 export function createApp(db: DB) {
@@ -35,6 +36,8 @@ export function createApp(db: DB) {
   api.get('/health', (_req, res) => res.json({ ok: true }));
   api.use('/auth', authRouter(db));
   api.use(requireAuth);
+  // Log de atividades: o que for gravado nesta requisição fica em nome do usuário logado, origem "web".
+  api.use((req, _res, next) => runAsActor({ userId: req.user!.id, origin: 'web' }, next));
   api.get('/config', (_req, res) => res.json({ timezone: config.timezone, today: todayLocal() }));
   // Disponível a todos os perfis (inclusive Solicitante)
   api.use('/sectors', sectorsRouter(db));
@@ -48,6 +51,7 @@ export function createApp(db: DB) {
   api.use('/tags', requireTeam, tagsRouter(db));
   api.use('/trash', requireTeam, trashRouter(db));
   api.use('/dashboard', requireTeam, dashboardRouter(db));
+  api.use('/activity', requireTeam, activityRouter(db));
   api.use('/integrations', requireTeam, integrationsRouter(db)); // tokens: só administradores
   api.use((_req, _res, next) => next(new HttpError(404, 'Rota não encontrada.')));
   app.use('/api', api);

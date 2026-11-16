@@ -16,6 +16,7 @@ import {
   sentOnly,
 } from '../../lib/validation.js';
 import { removeTaskUploads } from '../comments.js';
+import { logAction, logCreated, tracked } from '../activity.js';
 import { parseTags, setTaskTags, TASK_TAGS_JSON, tagListSchema } from '../tags.js';
 import { getStatus, type StatusRow } from '../statuses.js';
 import { applyStatusEntry, deadlineState } from './rules.js';
@@ -274,12 +275,18 @@ export function createTask(db: DB, input: unknown, userId: number, now = nowIso(
     const newId = Number(info.lastInsertRowid);
     recordHistory(db, newId, null, status.id, userId, now);
     if (d.tags?.length) setTaskTags(db, newId, d.tags);
+    logCreated(db, 'tarefa', newId, userId);
     return newId;
   })();
   return getTask(db, id);
 }
 
+/** Edita a tarefa (só os campos enviados) e registra no log de atividades o que mudou. */
 export function updateTask(db: DB, id: number, input: unknown, userId: number, now = nowIso()) {
+  return tracked(db, 'tarefa', id, () => writeTask(db, id, input, userId, now), userId);
+}
+
+function writeTask(db: DB, id: number, input: unknown, userId: number, now: string) {
   const current = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(id) as
     | (TaskRow & Record<string, unknown>)
     | undefined;
@@ -411,6 +418,7 @@ export function deleteTask(db: DB, id: number, userId?: number) {
     .prepare('UPDATE tasks SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
     .run(now, userId ?? null, now, id);
   if (info.changes === 0) throw notFound('Tarefa');
+  logAction(db, 'tarefa', id, 'movido_lixeira', null, userId);
 }
 
 // ---------------- Lixeira ----------------
@@ -449,12 +457,16 @@ export function restoreTask(db: DB, id: number) {
     .prepare('UPDATE tasks SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL')
     .run(nowIso(), id);
   if (info.changes === 0) throw notFound('Tarefa na lixeira');
+  logAction(db, 'tarefa', id, 'restaurado');
   return getTask(db, id);
 }
 
 /** Remoção definitiva de UMA tarefa da lixeira (o histórico vai junto, por cascata). */
 export function purgeTask(db: DB, id: number) {
-  const info = db.prepare('DELETE FROM tasks WHERE id = ? AND deleted_at IS NOT NULL').run(id);
+  const info = db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM tasks WHERE id = ? AND deleted_at IS NOT NULL').get(id)) logAction(db, 'tarefa', id, 'excluido');
+    return db.prepare('DELETE FROM tasks WHERE id = ? AND deleted_at IS NOT NULL').run(id);
+  })();
   if (info.changes === 0) throw notFound('Tarefa na lixeira');
   deleteFlagEvents(db, 'task', [id]);
   removeTaskUploads([id]);
@@ -467,7 +479,10 @@ export function purgeTrash(db: DB, olderThanDays?: number, now = new Date()): nu
   const params = olderThanDays === undefined ? [] : [trashCutoff(olderThanDays, now)];
   const ids = (db.prepare(`SELECT id FROM tasks WHERE ${where}`).all(...params) as { id: number }[]).map((r) => r.id);
   if (!ids.length) return 0;
-  const info = db.prepare(`DELETE FROM tasks WHERE ${where}`).run(...params);
+  const info = db.transaction(() => {
+    for (const id of ids) logAction(db, 'tarefa', id, 'excluido');
+    return db.prepare(`DELETE FROM tasks WHERE ${where}`).run(...params);
+  })();
   deleteFlagEvents(db, 'task', ids);
   removeTaskUploads(ids); // imagens dos comentários
   return info.changes;

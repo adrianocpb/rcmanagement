@@ -147,6 +147,26 @@ outcome muda de épico). Uma tarefa pode estar ligada diretamente a um épico se
   administradores em `/api/integrations/tokens` e agem em nome de um usuário da equipe. As
   ferramentas chamam os mesmos serviços da API (validações, histórico, quadro); as de escrita têm
   `readOnlyHint: false` para o cliente pedir aprovação; não há ferramenta de exclusão.
+- **Log de atividades** (migration `018`, `server/src/modules/activity.ts`, tabela `activity_log`):
+  um evento por escrita em épicos, outcomes e tarefas — `criado`, `editado`, `status_alterado`,
+  `flag_adicionada`, `flag_removida`, `movido_lixeira`, `restaurado`, `excluido` — com instante (UTC),
+  título e contexto (épico/outcome) **no momento do evento**, `changes` = `{campo: {de, para}}` com
+  valores legíveis (nomes, não ids), usuário e origem (`web`, `mcp`, `sistema`, `historico`).
+  - Gravado dentro dos próprios serviços (`tracked`, `logCreated`, `logAction`), na mesma transação da
+    escrita: criar/editar tarefa, épico e outcome, mover no quadro, flag, lixeira, restaurar e excluir
+    definitivamente (inclusive a limpeza automática, origem `sistema`). Não há caminho de escrita sem log.
+  - Edição = foto do item antes e depois; só o que mudou entra, e se nada mudou não há evento (o MCP
+    reenvia todos os campos do épico/outcome sem gerar ruído). Troca de status (com as datas reais que
+    a acompanham) vira `status_alterado`; reordenar dentro da coluna não é registrado. A troca de épico
+    que um outcome propaga às suas tarefas não gera eventos nas tarefas (fica no evento do outcome).
+  - Quem/origem: `AsyncLocalStorage` aberto pela API (`web`, usuário logado) e pelo `/mcp` (`mcp`,
+    dono do token); fora de requisição, `sistema`.
+  - Carga inicial (`BACKFILL_ACTIVITY_SQL`, também rodada pelo seed): criação de épicos/outcomes,
+    histórico de status das tarefas, flags e itens na lixeira, com origem `historico`.
+  - Consulta: `GET /api/activity` e ferramenta MCP `atividades` (`desde`, `ate`, `entidade_tipo`,
+    `entidade_id`, `usuario_id`, `origem`, `limite`; padrão = hoje 00:00 até agora). Datas sem fuso são
+    lidas em America/Sao_Paulo; `ate` é inclusivo na precisão informada (dia, minuto ou segundo).
+    Respostas com horário local e deslocamento (ex.: `2026-11-16T14:32:05-03:00`).
 - **Flag (bloqueio):** `flagged_at`, `flag_reason`, `flagged_by` em `tasks` e `outcomes`; cada colocar/
   retirar grava `flag_events` (entity_type, entity_id, action add/remove, note, user, data), que
   aparece no histórico. `PUT /api/tasks/:id/flag` e `/api/outcomes/:id/flag` com `{flagged, note}`.

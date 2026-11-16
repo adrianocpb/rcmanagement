@@ -65,11 +65,12 @@ describe('conector MCP', () => {
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
     expect(Object.keys(byName).sort()).toEqual(
       [
-        'atualizar_epico', 'atualizar_outcome', 'atualizar_tarefa', 'buscar', 'contexto', 'criar_epico', 'criar_outcome',
+        'atividades', 'atualizar_epico', 'atualizar_outcome', 'atualizar_tarefa', 'buscar', 'contexto', 'criar_epico', 'criar_outcome',
         'criar_tarefa', 'detalhe', 'flag', 'listar_epicos', 'listar_outcomes', 'listar_tarefas',
       ].sort(),
     );
     expect(byName.buscar.annotations?.readOnlyHint).toBe(true);
+    expect(byName.atividades.annotations?.readOnlyHint).toBe(true);
     expect(byName.criar_tarefa.annotations?.readOnlyHint).toBe(false);
     expect(byName.atualizar_outcome.annotations?.destructiveHint).toBe(true);
   });
