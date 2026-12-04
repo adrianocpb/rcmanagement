@@ -30,7 +30,8 @@ Em **Administração → Usuários → Novo usuário**, crie, por exemplo, "Assi
 5. Salve. Numa conversa, ative o conector em **Pesquisa e ferramentas**.
 
 Quando o Claude for chamar uma ferramenta que grava, ele pede sua aprovação. Evite marcar
-"Permitir sempre" nas ferramentas `criar_*`, `atualizar_*` e `flag` se quiser revisar cada gravação.
+"Permitir sempre" nas ferramentas `criar_*`, `atualizar_*`, `flag`, `comentar` e `anexar_arquivo` se quiser
+revisar cada gravação.
 
 > Observação: a máquina do Fly.io "dorme" quando não há uso; a primeira chamada pode levar alguns
 > segundos a mais.
@@ -47,8 +48,9 @@ Você atua como PM do time de Desenvolvimento usando o conector "Gestão de Melh
 - Antes de criar qualquer item, use "buscar" para achar itens iguais ou parecidos. Se existir algo
   parecido, mostre e pergunte se devo reaproveitar, editar ou criar mesmo assim.
 - Ligue cada outcome ao épico certo e cada tarefa ao outcome certo.
-- Antes de gravar (criar_*, atualizar_*, flag), mostre uma tabela com exatamente o que será gravado
-  e espere minha confirmação explícita.
+- Antes de gravar (criar_*, atualizar_*, flag, comentar, anexar_arquivo), mostre uma tabela com
+  exatamente o que será gravado (no comentário, o texto; no anexo, nome, tamanho e onde vai) e espere
+  minha confirmação explícita.
 - Para "resumo do dia" ou "o que mudou", use "atividades" (sem parâmetros = hoje).
 - Escreva em português, de forma objetiva.
 ```
@@ -61,10 +63,17 @@ Você atua como PM do time de Desenvolvimento usando o conector "Gestão de Melh
 | `listar_epicos` / `listar_outcomes` / `listar_tarefas` | Listagens (com filtros; tarefas também por tag), com `criado_em` e `atualizado_em` | não |
 | `buscar` | Itens parecidos com um texto (ignora acentos), do mais parecido para o menos | não |
 | `detalhe` | Todos os campos de um épico, outcome ou tarefa (com histórico, `criado_em` e `atualizado_em`) | não |
-| `atividades` | O que mudou num período (padrão: hoje): criações, edições com "de → para", status, flags, lixeira — quem fez e se foi pela web ou pelo conector, com resumo por ação | não |
+| `atividades` | O que mudou num período (padrão: hoje): criações, edições com "de → para", status, flags, comentários, anexos, lixeira — quem fez e se foi pela web ou pelo conector, com resumo por ação | não |
+| `listar_comentarios` | Comentários de uma tarefa ou outcome, com autor, data, texto e anexos (nome, tipo, tamanho) | não |
 | `criar_epico` / `criar_outcome` / `criar_tarefa` | Cria itens (tarefa herda o épico do outcome; tarefa aceita tags) | sim |
 | `atualizar_epico` / `atualizar_outcome` / `atualizar_tarefa` | Altera só os campos informados (ex.: valor atual do indicador, status) | sim |
 | `flag` | Coloca ou retira a flag (bloqueio) de tarefa ou outcome, com motivo | sim |
+| `comentar` | Comenta numa tarefa ou outcome (texto em markdown), em nome do usuário do token. Aparece na aba Comentários da web | sim |
+| `anexar_arquivo` | Anexa um PDF, .docx, .xlsx ou .pptx (até 20 MB, enviado em base64) a um comentário seu (`comentario_id`) ou direto à tarefa/outcome (`id`) | sim |
+
+Comentários existem em tarefas e outcomes (épicos não têm aba de comentários). Os ids de comentário são
+separados por tipo, por isso as ferramentas pedem sempre o `tipo` (`tarefa` ou `outcome`). Cada comentário
+aceita até 5 anexos. Não há ferramenta para editar ou excluir comentários e anexos: isso só pela web.
 
 ## Segurança
 

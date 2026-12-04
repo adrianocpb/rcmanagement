@@ -21,20 +21,26 @@ import type { AuthUser } from '../lib/auth.js';
 import { badRequest, HttpError, notFound } from '../lib/http.js';
 import { nowIso } from '../lib/time.js';
 import { ALLOWED_TYPES, INLINE } from '../lib/files.js';
+import { logAction, type ActivityEntity } from './activity.js';
 
 export const MAX_FILES = 5;
 export const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 
-type UploadedFile = { originalname: string; size: number; buffer: Buffer };
+export type UploadedFile = { originalname: string; size: number; buffer: Buffer };
+/** Valida os arquivos de um envio. `existing` = quantos o comentário já tem. */
+export type FilesValidator = (files: UploadedFile[], existing: number) => void;
 type CommentRow = { id: number; author_id: number; body: string; created_at: string; updated_at: string };
 type FileRow = { id: number; comment_id: number; filename: string; stored_name: string; mime_type: string; size: number };
 
 /** Configuração por tipo de item comentável. */
 export type CommentKind = 'task' | 'outcome';
 const KINDS = {
-  task: { comments: 'task_comments', files: 'task_comment_files', fk: 'task_id', table: 'tasks', dir: 'tasks', route: 'tasks', label: 'Tarefa' },
-  outcome: { comments: 'outcome_comments', files: 'outcome_comment_files', fk: 'outcome_id', table: 'outcomes', dir: 'outcomes', route: 'outcomes', label: 'Outcome' },
-} as const;
+  task: { comments: 'task_comments', files: 'task_comment_files', fk: 'task_id', table: 'tasks', dir: 'tasks', route: 'tasks', label: 'Tarefa', activity: 'tarefa' },
+  outcome: { comments: 'outcome_comments', files: 'outcome_comment_files', fk: 'outcome_id', table: 'outcomes', dir: 'outcomes', route: 'outcomes', label: 'Outcome', activity: 'outcome' },
+} as const satisfies Record<string, { activity: ActivityEntity } & Record<string, string>>;
+
+/** Trecho do comentário gravado no log de atividades. */
+const excerpt = (body: string) => (body.length > 500 ? `${body.slice(0, 500)}…` : body);
 
 const bodySchema = z.object({ body: z.string().trim().max(10_000).default('') });
 
@@ -50,13 +56,14 @@ export function removeUploads(kind: CommentKind, ids: number[]) {
 }
 export const removeTaskUploads = (taskIds: number[]) => removeUploads('task', taskIds);
 
-function cleanFilename(name: string) {
+export function cleanFilename(name: string) {
   const base = path.basename(name).replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_').trim();
   return (base || 'arquivo').slice(0, 150);
 }
 
-function validateFiles(files: UploadedFile[]) {
-  if (files.length > MAX_FILES) throw badRequest(`Máximo de ${MAX_FILES} arquivos por comentário.`);
+/** Regras da interface web: até MAX_FILES arquivos e MAX_TOTAL_BYTES no total, por envio. */
+const validateFiles: FilesValidator = (files, existing) => {
+  if (existing + files.length > MAX_FILES) throw badRequest(`Máximo de ${MAX_FILES} arquivos por comentário.`);
   const total = files.reduce((s, f) => s + f.size, 0);
   if (total > MAX_TOTAL_BYTES) {
     throw badRequest(`Os anexos somam ${(total / 1024 / 1024).toFixed(1)} MB; o limite é 10 MB por comentário.`);
@@ -66,7 +73,27 @@ function validateFiles(files: UploadedFile[]) {
       throw badRequest(`Formato não permitido: "${cleanFilename(f.originalname)}". Use imagem, PDF, Word, Excel, PowerPoint, CSV, TXT ou vídeo.`);
     }
   }
+};
+
+/** Grava os arquivos no disco e na tabela de anexos do comentário (chame dentro de uma transação). */
+function storeFiles(db: DB, kind: CommentKind, itemId: number, commentId: number, files: UploadedFile[], now: string, written: string[]) {
+  if (!files.length) return;
+  const dir = uploadsDirOf(kind, itemId);
+  fs.mkdirSync(dir, { recursive: true });
+  const insert = db.prepare(
+    `INSERT INTO ${KINDS[kind].files} (comment_id, filename, stored_name, mime_type, size, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  for (const f of files) {
+    const ext = path.extname(f.originalname).toLowerCase();
+    const stored = `${crypto.randomUUID()}${ext}`;
+    fs.writeFileSync(path.join(dir, stored), f.buffer);
+    written.push(path.join(dir, stored));
+    insert.run(commentId, cleanFilename(f.originalname), stored, ALLOWED_TYPES[ext], f.size, now);
+  }
 }
+
+const fileNames = (files: UploadedFile[]) => files.map((f) => cleanFilename(f.originalname)).join(', ');
 
 function assertItem(db: DB, kind: CommentKind, id: number) {
   const k = KINDS[kind];
@@ -113,40 +140,95 @@ export function listComments(db: DB, kind: CommentKind, taskId: number, user: Au
   }));
 }
 
-export function createComment(db: DB, kind: CommentKind, taskId: number, input: unknown, files: UploadedFile[], user: AuthUser) {
+/**
+ * Cria um comentário (texto e/ou anexos) e registra "comentado" no log de atividades
+ * ("anexo_adicionado" quando é só arquivo, sem texto).
+ * `validate` permite regras de anexo diferentes das da web (ex.: o conector MCP).
+ */
+export function createComment(
+  db: DB,
+  kind: CommentKind,
+  taskId: number,
+  input: unknown,
+  files: UploadedFile[],
+  user: AuthUser,
+  validate: FilesValidator = validateFiles,
+) {
   const k = KINDS[kind];
   assertItem(db, kind, taskId);
   const { body } = bodySchema.parse(input);
   if (!body && files.length === 0) throw badRequest('Escreva um comentário ou anexe um arquivo.');
-  validateFiles(files);
-  const dir = uploadsDirOf(kind, taskId);
+  validate(files, 0);
   const written: string[] = [];
+  let commentId = 0;
   try {
     db.transaction(() => {
       const now = nowIso();
-      const commentId = Number(
+      commentId = Number(
         db
           .prepare(`INSERT INTO ${k.comments} (${k.fk}, author_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
           .run(taskId, user.id, body, now, now).lastInsertRowid,
       );
-      if (files.length) fs.mkdirSync(dir, { recursive: true });
-      const insert = db.prepare(
-        `INSERT INTO ${k.files} (comment_id, filename, stored_name, mime_type, size, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+      storeFiles(db, kind, taskId, commentId, files, now, written);
+      // Só arquivo, sem texto: é um anexo direto no item.
+      logAction(
+        db,
+        k.activity,
+        taskId,
+        body ? 'comentado' : 'anexo_adicionado',
+        {
+          ...(body ? { comentario: { de: null, para: excerpt(body) } } : {}),
+          ...(files.length ? { anexos: { de: null, para: fileNames(files) } } : {}),
+        },
+        user.id,
       );
-      for (const f of files) {
-        const ext = path.extname(f.originalname).toLowerCase();
-        const stored = `${crypto.randomUUID()}${ext}`;
-        fs.writeFileSync(path.join(dir, stored), f.buffer);
-        written.push(path.join(dir, stored));
-        insert.run(commentId, cleanFilename(f.originalname), stored, ALLOWED_TYPES[ext], f.size, now);
-      }
     })();
   } catch (err) {
     for (const w of written) fs.rmSync(w, { force: true });
     throw err;
   }
-  return listComments(db, kind, taskId, user).at(-1);
+  return listComments(db, kind, taskId, user).find((c) => c.id === commentId);
+}
+
+/** Item (tarefa ou outcome) ao qual um comentário pertence. */
+export function commentItemId(db: DB, kind: CommentKind, commentId: number) {
+  const k = KINDS[kind];
+  const c = db.prepare(`SELECT ${k.fk} AS item_id FROM ${k.comments} WHERE id = ?`).get(commentId) as { item_id: number } | undefined;
+  if (!c) throw notFound('Comentário');
+  return c.item_id;
+}
+
+/**
+ * Anexa arquivos a um comentário já existente (somente o autor dele) e registra "anexo_adicionado"
+ * no log de atividades.
+ */
+export function addFilesToComment(
+  db: DB,
+  kind: CommentKind,
+  taskId: number,
+  commentId: number,
+  files: UploadedFile[],
+  user: AuthUser,
+  validate: FilesValidator = validateFiles,
+) {
+  const k = KINDS[kind];
+  assertItem(db, kind, taskId);
+  const c = loadComment(db, kind, taskId, commentId);
+  if (c.author_id !== user.id) throw new HttpError(403, 'Somente quem escreveu o comentário pode anexar arquivos a ele.');
+  if (!files.length) throw badRequest('Envie ao menos um arquivo.');
+  const existing = (db.prepare(`SELECT COUNT(*) AS n FROM ${k.files} WHERE comment_id = ?`).get(commentId) as { n: number }).n;
+  validate(files, existing);
+  const written: string[] = [];
+  try {
+    db.transaction(() => {
+      storeFiles(db, kind, taskId, commentId, files, nowIso(), written);
+      logAction(db, k.activity, taskId, 'anexo_adicionado', { anexos: { de: null, para: fileNames(files) } }, user.id);
+    })();
+  } catch (err) {
+    for (const w of written) fs.rmSync(w, { force: true });
+    throw err;
+  }
+  return listComments(db, kind, taskId, user).find((x) => x.id === commentId);
 }
 
 export function updateComment(db: DB, kind: CommentKind, taskId: number, commentId: number, input: unknown, user: AuthUser) {

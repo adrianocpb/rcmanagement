@@ -6,9 +6,13 @@
  *    ficam registradas em nome do usuário dono do token.
  *  - Sem estado (stateless): cada requisição HTTP cria um servidor e um transporte novos.
  *  - Ferramentas de escrita são marcadas como tal (readOnlyHint: false), para o Claude pedir
- *    aprovação antes de chamá-las. Não há ferramenta de exclusão.
+ *    aprovação antes de chamá-las. Não há ferramenta de exclusão (nem de comentários ou anexos).
+ *  - Comentários e anexos (tarefas e outcomes) usam o mesmo serviço da web: aparecem na aba de
+ *    Comentários, contam em comments_count e entram no log de atividades. Os anexos chegam em
+ *    base64 (só PDF, Word, Excel e PowerPoint; até MCP_MAX_FILE_BYTES cada).
  *  - As regras são as mesmas da interface: as ferramentas chamam os mesmos serviços.
  */
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -17,11 +21,23 @@ import { z, ZodError } from 'zod';
 import type { DB } from '../db/connection.js';
 import type { AuthUser } from '../lib/auth.js';
 import { setFlag } from '../lib/flags.js';
-import { HttpError, notFound } from '../lib/http.js';
+import { badRequest, HttpError, notFound } from '../lib/http.js';
 import { nowIso, toLocalIso } from '../lib/time.js';
 import { listActivity, runAsActor } from './activity.js';
 import { OUTCOME_COLORS } from '../lib/colors.js';
 import { HORIZONS } from '../lib/horizons.js';
+import { ALLOWED_TYPES } from '../lib/files.js';
+import {
+  addFilesToComment,
+  cleanFilename,
+  commentItemId,
+  createComment,
+  listComments,
+  MAX_FILES,
+  type CommentKind,
+  type FilesValidator,
+  type UploadedFile,
+} from './comments.js';
 import { createEpic, getEpic, listEpics, updateEpic } from './epics.js';
 import { listTags } from './tags.js';
 import { userFromToken } from './integrations.js';
@@ -36,13 +52,17 @@ Boas práticas:
 1. Chame "contexto" para conhecer status, setores e pessoas (ids) antes de criar ou editar.
 2. Antes de criar qualquer item, use "buscar" para verificar se já existe algo igual ou parecido.
 3. Ligue cada outcome ao épico certo e cada tarefa ao outcome certo (a tarefa herda o épico do outcome).
-4. Antes de chamar uma ferramenta que grava (criar_*, atualizar_*, flag), mostre ao usuário exatamente o que
-   será gravado e espere a confirmação dele.
+4. Antes de chamar uma ferramenta que grava (criar_*, atualizar_*, flag, comentar, anexar_arquivo), mostre ao
+   usuário exatamente o que será gravado (o texto do comentário; nome, tipo e tamanho do arquivo e onde ele
+   será anexado) e espere a confirmação dele.
 5. Para saber O QUE MUDOU em um período (ex.: "resumo do dia", "o que fiz hoje", "o que mudou esta semana"),
    use "atividades": é o log de tudo o que foi criado, editado, movido de status, marcado com flag, enviado à
    lixeira, restaurado ou excluído, pela web ou por este conector, com quem fez e o "de → para" de cada campo.
    Sem parâmetros, traz o dia de hoje (00:00 até agora, horário de São Paulo). As listagens e o "detalhe"
    também trazem criado_em e atualizado_em de cada item.
+6. Comentários existem em tarefas e outcomes: "listar_comentarios" lê, "comentar" escreve (em nome do dono do
+   token) e "anexar_arquivo" anexa PDF, Word (.docx), Excel (.xlsx) ou PowerPoint (.pptx), de até 20 MB, a um
+   comentário seu ou direto ao item. Ids de comentário são por tipo: informe sempre o "tipo".
 Datas e horas são no fuso America/Sao_Paulo.`;
 
 // ---------------- Formatação compacta das respostas ----------------
@@ -126,6 +146,74 @@ function rank<T>(items: T[], query: string, title: (i: T) => unknown, body: (i: 
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
 }
+
+// ---------------- Comentários e anexos ----------------
+
+/** Tamanho máximo de cada arquivo anexado pelo conector. */
+export const MCP_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MCP_MAX_MB = MCP_MAX_FILE_BYTES / 1024 / 1024;
+/** Tipos aceitos pelo conector (subconjunto dos tipos da web) e a assinatura do início do arquivo. */
+const MCP_TYPES: Record<string, { magic: Buffer; label: string }> = {
+  '.pdf': { magic: Buffer.from('%PDF-'), label: 'PDF' },
+  '.docx': { magic: Buffer.from([0x50, 0x4b, 0x03, 0x04]), label: 'Word' },
+  '.xlsx': { magic: Buffer.from([0x50, 0x4b, 0x03, 0x04]), label: 'Excel' },
+  '.pptx': { magic: Buffer.from([0x50, 0x4b, 0x03, 0x04]), label: 'PowerPoint' },
+};
+/** base64 de MCP_MAX_FILE_BYTES, com folga para quebras de linha e prefixo "data:". */
+const MAX_BASE64_CHARS = Math.ceil(MCP_MAX_FILE_BYTES / 3) * 4 + 200_000;
+
+/** Limites do conector: tipos MCP_TYPES, até MCP_MAX_FILE_BYTES por arquivo e MAX_FILES por comentário. */
+const validateMcpFiles: FilesValidator = (files, existing) => {
+  if (existing + files.length > MAX_FILES) throw badRequest(`O comentário já tem ${existing} anexo(s); o máximo é ${MAX_FILES} por comentário.`);
+  for (const f of files) {
+    const type = MCP_TYPES[path.extname(f.originalname).toLowerCase()];
+    if (!type) throw badRequest(`Formato não permitido: "${cleanFilename(f.originalname)}". Pelo conector, use .pdf, .docx, .xlsx ou .pptx.`);
+    if (f.size === 0) throw badRequest('O arquivo está vazio.');
+    if (f.size > MCP_MAX_FILE_BYTES) {
+      throw badRequest(`O arquivo tem ${(f.size / 1024 / 1024).toFixed(1)} MB; o limite é ${MCP_MAX_MB} MB por arquivo.`);
+    }
+    if (!f.buffer.subarray(0, type.magic.length).equals(type.magic)) {
+      throw badRequest(`O conteúdo não é um arquivo ${type.label} válido (confira o base64 e a extensão).`);
+    }
+  }
+};
+
+/** Decodifica o base64 recebido (aceita prefixo "data:...;base64," e quebras de linha), rejeitando lixo. */
+function decodeBase64(value: string) {
+  const clean = value.replace(/^data:[^,]*;base64,/i, '').replace(/\s+/g, '');
+  if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
+    throw badRequest('conteudo_base64 inválido: envie o arquivo codificado em base64 padrão.');
+  }
+  return Buffer.from(clean, 'base64');
+}
+
+/** Arquivo recebido pelo conector, já validado quanto a nome, tipo MIME e base64. */
+function mcpFile(nome: string, base64: string, mime: string): UploadedFile {
+  const ext = path.extname(nome).toLowerCase();
+  const expected = ALLOWED_TYPES[ext];
+  if (MCP_TYPES[ext] && mime !== expected && mime !== 'application/octet-stream') {
+    throw badRequest(`mime_type "${mime}" não confere com a extensão ${ext} (esperado: ${expected}).`);
+  }
+  const buffer = decodeBase64(base64);
+  return { originalname: nome, size: buffer.length, buffer };
+}
+
+const KIND_OF: Record<'tarefa' | 'outcome', CommentKind> = { tarefa: 'task', outcome: 'outcome' };
+
+const commentSummary = (c: ReturnType<typeof listComments>[number]) => ({
+  id: c.id,
+  autor: { id: c.author_id, nome: c.author_name },
+  criado_em: toLocalIso(c.created_at),
+  editado_em: c.edited ? toLocalIso(c.updated_at) : null,
+  texto: c.body,
+  anexos: c.attachments.map((a) => ({
+    id: a.id,
+    nome_arquivo: a.filename,
+    mime_type: a.mime_type,
+    tamanho_bytes: a.size,
+    caminho_web: a.url,
+  })),
+});
 
 // ---------------- Esquemas de entrada ----------------
 
@@ -405,7 +493,68 @@ export function buildMcpServer(db: DB, user: AuthUser) {
     (a) => run(() => listActivity(db, sent(a))),
   );
 
+  server.registerTool(
+    'listar_comentarios',
+    {
+      title: 'Listar comentários',
+      description:
+        'Comentários de uma tarefa ou de um outcome, do mais antigo para o mais novo, com autor, data, texto e anexos (nome, tipo, tamanho).',
+      inputSchema: { tipo: z.enum(['tarefa', 'outcome']), id: id.describe('Id da tarefa ou do outcome') },
+      annotations: READ,
+    },
+    ({ tipo, id: itemId }) =>
+      run(() => {
+        const comentarios = listComments(db, KIND_OF[tipo], itemId, user).map(commentSummary);
+        return { tipo, id: itemId, total: comentarios.length, comentarios };
+      }),
+  );
+
   // ---------- Escrita ----------
+
+  server.registerTool(
+    'comentar',
+    {
+      title: 'Comentar',
+      description:
+        'Cria um comentário em uma tarefa ou outcome, em nome do usuário dono do token. Aparece na aba de Comentários da web e no log de atividades. Antes, mostre o texto ao usuário e confirme.',
+      inputSchema: {
+        tipo: z.enum(['tarefa', 'outcome']),
+        id: id.describe('Id da tarefa ou do outcome'),
+        texto: z.string().trim().min(1).max(10_000).describe('Texto do comentário (markdown; links http/https ficam clicáveis)'),
+      },
+      annotations: CREATE,
+    },
+    ({ tipo, id: itemId, texto }) => run(() => commentSummary(createComment(db, KIND_OF[tipo], itemId, { body: texto }, [], user)!)),
+  );
+
+  server.registerTool(
+    'anexar_arquivo',
+    {
+      title: 'Anexar arquivo',
+      description: `Anexa um arquivo PDF, Word (.docx), Excel (.xlsx) ou PowerPoint (.pptx), de até ${MCP_MAX_MB} MB, a um comentário seu (informe comentario_id) ou direto a uma tarefa/outcome (informe id: vira um comentário só com o arquivo). Máximo de ${MAX_FILES} anexos por comentário. Antes, mostre ao usuário o nome, o tamanho e onde será anexado, e confirme.`,
+      inputSchema: {
+        tipo: z.enum(['tarefa', 'outcome']).describe('Tipo do item (ids de comentário são por tipo)'),
+        id: id.optional().describe('Id da tarefa ou do outcome (anexar direto ao item)'),
+        comentario_id: id.optional().describe('Id de um comentário seu (ver "listar_comentarios") para anexar a ele'),
+        nome_arquivo: z.string().trim().min(1).max(150).describe('Nome do arquivo, com extensão (.pdf, .docx, .xlsx ou .pptx)'),
+        conteudo_base64: z.string().min(1).max(MAX_BASE64_CHARS).describe('Conteúdo do arquivo em base64'),
+        mime_type: z.string().trim().min(1).max(200).describe('Tipo MIME (ex.: application/pdf)'),
+      },
+      annotations: CREATE,
+    },
+    ({ tipo, id: itemId, comentario_id, nome_arquivo, conteudo_base64, mime_type }) =>
+      run(() => {
+        const kind = KIND_OF[tipo];
+        if (!itemId && !comentario_id) throw badRequest('Informe comentario_id (anexar a um comentário) ou id (anexar direto ao item).');
+        const file = mcpFile(nome_arquivo, conteudo_base64, mime_type);
+        if (comentario_id) {
+          const owner = commentItemId(db, kind, comentario_id);
+          if (itemId && itemId !== owner) throw badRequest(`O comentário ${comentario_id} não pertence a este item (${tipo} ${itemId}).`);
+          return commentSummary(addFilesToComment(db, kind, owner, comentario_id, [file], user, validateMcpFiles)!);
+        }
+        return commentSummary(createComment(db, kind, itemId!, { body: '' }, [file], user, validateMcpFiles)!);
+      }),
+  );
 
   server.registerTool(
     'criar_epico',

@@ -65,14 +65,19 @@ describe('conector MCP', () => {
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
     expect(Object.keys(byName).sort()).toEqual(
       [
-        'atividades', 'atualizar_epico', 'atualizar_outcome', 'atualizar_tarefa', 'buscar', 'contexto', 'criar_epico', 'criar_outcome',
-        'criar_tarefa', 'detalhe', 'flag', 'listar_epicos', 'listar_outcomes', 'listar_tarefas',
+        'anexar_arquivo', 'atividades', 'atualizar_epico', 'atualizar_outcome', 'atualizar_tarefa', 'buscar', 'comentar', 'contexto',
+        'criar_epico', 'criar_outcome', 'criar_tarefa', 'detalhe', 'flag', 'listar_comentarios', 'listar_epicos', 'listar_outcomes',
+        'listar_tarefas',
       ].sort(),
     );
     expect(byName.buscar.annotations?.readOnlyHint).toBe(true);
     expect(byName.atividades.annotations?.readOnlyHint).toBe(true);
     expect(byName.criar_tarefa.annotations?.readOnlyHint).toBe(false);
     expect(byName.atualizar_outcome.annotations?.destructiveHint).toBe(true);
+    expect(byName.listar_comentarios.annotations?.readOnlyHint).toBe(true);
+    expect(byName.comentar.annotations?.readOnlyHint).toBe(false);
+    expect(byName.anexar_arquivo.annotations?.readOnlyHint).toBe(false);
+    expect(Object.keys(byName).some((n) => /exclu|apaga|remov/.test(n))).toBe(false);
   });
 
   it('contexto e busca de itens parecidos (sem acento/maiúscula)', async () => {
@@ -159,5 +164,103 @@ describe('conector MCP', () => {
     expect(r.text).toContain('Épico inválido');
     const d = await call('detalhe', { tipo: 'epico', id: 999999 });
     expect(d.isError).toBe(true);
+  });
+});
+
+describe('comentários e anexos pelo conector', () => {
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(1000, 1)]);
+  const docx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(500, 2)]);
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const firstTask = async () => (await call('listar_tarefas', { limite: 1 })).data.tarefas[0] as { id: number };
+
+  it('comenta em tarefa: aparece na web, conta em comments_count e entra nas atividades', async () => {
+    const t = await firstTask();
+    const before = (await ctx.agent.get(`/api/tasks/${t.id}`).expect(200)).body.comments_count as number;
+    const c = (await call('comentar', { tipo: 'tarefa', id: t.id, texto: 'Revisado com o **negócio**.' })).data;
+    expect(c).toMatchObject({ texto: 'Revisado com o **negócio**.', autor: { nome: 'Maria' }, anexos: [], editado_em: null });
+    expect(c.criado_em).toMatch(/-03:00$/);
+
+    const web = (await ctx.agent.get(`/api/tasks/${t.id}/comments`).expect(200)).body as { id: number; author_name: string }[];
+    expect(web.find((x) => x.id === c.id)?.author_name).toBe('Maria');
+    expect((await ctx.agent.get(`/api/tasks/${t.id}`).expect(200)).body.comments_count).toBe(before + 1);
+
+    const log = (await call('atividades', { entidade_tipo: 'tarefa', entidade_id: t.id })).data;
+    const ev = log.atividades.at(-1);
+    expect(ev).toMatchObject({ acao: 'comentado', origem: 'mcp', usuario: { nome: 'Maria' } });
+    expect(ev.campos_alterados.comentario.para).toBe('Revisado com o **negócio**.');
+
+    const list = (await call('listar_comentarios', { tipo: 'tarefa', id: t.id })).data;
+    expect(list.total).toBe(before + 1);
+    expect(list.comentarios.at(-1).id).toBe(c.id);
+  });
+
+  it('comenta em outcome; épico não tem comentários', async () => {
+    const o = (await call('listar_outcomes')).data[0];
+    const c = (await call('comentar', { tipo: 'outcome', id: o.id, texto: 'Medição de novembro ok.' })).data;
+    expect((await ctx.agent.get(`/api/outcomes/${o.id}/comments`).expect(200)).body.at(-1).id).toBe(c.id);
+    expect((await call('comentar', { tipo: 'epico', id: 1, texto: 'x' })).isError).toBe(true);
+    expect((await call('comentar', { tipo: 'tarefa', id: 999999, texto: 'x' })).text).toContain('não encontrad');
+  });
+
+  it('anexa arquivo a um comentário próprio e direto à tarefa; o arquivo baixa pela web', async () => {
+    const t = await firstTask();
+    const c = (await call('comentar', { tipo: 'tarefa', id: t.id, texto: 'Segue a proposta.' })).data;
+    const a = (
+      await call('anexar_arquivo', {
+        tipo: 'tarefa',
+        comentario_id: c.id,
+        nome_arquivo: 'Proposta comercial.docx',
+        conteudo_base64: docx.toString('base64'),
+        mime_type: DOCX,
+      })
+    ).data;
+    expect(a.id).toBe(c.id);
+    expect(a.anexos).toEqual([expect.objectContaining({ nome_arquivo: 'Proposta comercial.docx', mime_type: DOCX, tamanho_bytes: docx.length })]);
+    const file = await ctx.agent
+      .get(a.anexos[0].caminho_web)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (d: Buffer) => chunks.push(d));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(Buffer.compare(file.body as Buffer, docx)).toBe(0);
+
+    const direct = (
+      await call('anexar_arquivo', {
+        tipo: 'tarefa',
+        id: t.id,
+        nome_arquivo: 'contrato.pdf',
+        conteudo_base64: `data:application/pdf;base64,${pdf.toString('base64')}`,
+        mime_type: 'application/pdf',
+      })
+    ).data;
+    expect(direct.texto).toBe('');
+    expect(direct.anexos[0].nome_arquivo).toBe('contrato.pdf');
+
+    const acoes = (await call('atividades', { entidade_tipo: 'tarefa', entidade_id: t.id })).data.atividades.map((x: { acao: string }) => x.acao);
+    expect(acoes.slice(-3)).toEqual(['comentado', 'anexo_adicionado', 'anexo_adicionado']);
+  });
+
+  it('recusa tipo, conteúdo, mime, tamanho e comentário de outra pessoa', async () => {
+    const t = await firstTask();
+    const base = { tipo: 'tarefa', id: t.id, conteudo_base64: pdf.toString('base64'), mime_type: 'application/pdf' };
+    expect((await call('anexar_arquivo', { ...base, nome_arquivo: 'foto.png', mime_type: 'image/png' })).text).toContain('Formato não permitido');
+    expect((await call('anexar_arquivo', { ...base, nome_arquivo: 'a.pdf', conteudo_base64: docx.toString('base64') })).text).toContain('não é um arquivo PDF');
+    expect((await call('anexar_arquivo', { ...base, nome_arquivo: 'a.pdf', conteudo_base64: '@@@' })).text).toContain('base64 inválido');
+    expect((await call('anexar_arquivo', { ...base, nome_arquivo: 'a.pdf', mime_type: DOCX })).text).toContain('não confere');
+    expect((await call('anexar_arquivo', { ...base, id: undefined, nome_arquivo: 'a.pdf' })).text).toContain('Informe comentario_id');
+    const big = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(20 * 1024 * 1024)]);
+    expect((await call('anexar_arquivo', { ...base, nome_arquivo: 'grande.pdf', conteudo_base64: big.toString('base64') })).text).toContain('limite é 20 MB');
+
+    // Comentário do admin (pela web): Maria não pode anexar a ele.
+    const adminComment = (await ctx.agent.post(`/api/tasks/${t.id}/comments`).field('body', 'Do admin').expect(201)).body as { id: number };
+    const r = await call('anexar_arquivo', { tipo: 'tarefa', comentario_id: adminComment.id, nome_arquivo: 'a.pdf', conteudo_base64: pdf.toString('base64'), mime_type: 'application/pdf' });
+    expect(r.text).toContain('Somente quem escreveu');
+    // Comentário de outro item.
+    const outro = (await call('listar_tarefas', { limite: 2 })).data.tarefas[1].id;
+    const r2 = await call('anexar_arquivo', { ...base, id: outro, comentario_id: adminComment.id, nome_arquivo: 'a.pdf' });
+    expect(r2.text).toContain('não pertence');
   });
 });
