@@ -151,13 +151,13 @@ describe('período no fuso de São Paulo', () => {
     const ins = ctx.db.prepare(
       "INSERT INTO activity_log (occurred_at, entity_type, entity_id, entity_title, action, origin) VALUES (?, 'tarefa', 1, ?, 'editado', 'web')",
     );
-    ins.run('2026-11-16T02:30:00.000Z', 'dia 15, 23:30 local');
-    ins.run('2026-11-16T03:00:00.000Z', 'dia 16, 00:00 local');
-    ins.run('2026-11-17T02:59:30.000Z', 'dia 16, 23:59 local');
-    ins.run('2026-11-17T03:00:00.000Z', 'dia 17, 00:00 local');
-    const r = listActivity(ctx.db, { desde: '2026-11-16T00:00', ate: '2026-11-16T23:59' });
+    ins.run('2020-11-16T02:30:00.000Z', 'dia 15, 23:30 local');
+    ins.run('2020-11-16T03:00:00.000Z', 'dia 16, 00:00 local');
+    ins.run('2020-11-17T02:59:30.000Z', 'dia 16, 23:59 local');
+    ins.run('2020-11-17T03:00:00.000Z', 'dia 17, 00:00 local');
+    const r = listActivity(ctx.db, { desde: '2020-11-16T00:00', ate: '2020-11-16T23:59' });
     expect(r.atividades.map((a) => a.titulo)).toEqual(['dia 16, 00:00 local', 'dia 16, 23:59 local']);
-    expect(r.atividades[0].quando).toBe('2026-11-16T00:00:00-03:00');
-    expect(r.periodo).toMatchObject({ desde: '2026-11-16T00:00:00-03:00', ate: '2026-11-16T23:59:59-03:00' });
+    expect(r.atividades[0].quando).toBe('2020-11-16T00:00:00-03:00');
+    expect(r.periodo).toMatchObject({ desde: '2020-11-16T00:00:00-03:00', ate: '2020-11-16T23:59:59-03:00' });
   });
 });

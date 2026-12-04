@@ -28,7 +28,9 @@ export function createApp(db: DB) {
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', 1);
   app.use(securityHeaders);
-  app.use(express.json({ limit: '1mb' }));
+  // /mcp recebe anexos em base64 (até 20 MB por arquivo): limite próprio, definido na rota.
+  const json = express.json({ limit: '1mb' });
+  app.use((req, res, next) => (req.path === '/mcp' ? next() : json(req, res, next)));
   app.use(cookieParser());
   app.use(sessionMiddleware(db));
 
@@ -57,7 +59,7 @@ export function createApp(db: DB) {
   app.use('/api', api);
 
   // Conector MCP (Claude): autenticado por token de integração, não por cookie.
-  app.post('/mcp', mcpHandler(db));
+  app.post('/mcp', express.json({ limit: '30mb' }), mcpHandler(db));
   app.all('/mcp', mcpMethodNotAllowed);
 
   // Em produção o próprio servidor entrega o frontend compilado (um único processo para deploy).

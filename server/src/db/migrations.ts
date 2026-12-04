@@ -497,5 +497,34 @@ CREATE INDEX idx_activity_user   ON activity_log(user_id, occurred_at);
 ${BACKFILL_ACTIVITY_SQL}
 `,
   },
+  {
+    // Comentários e anexos entram no log de atividades: novas ações "comentado" e "anexo_adicionado".
+    // O SQLite não altera CHECK; a tabela é recriada com os mesmos dados (nada a referencia).
+    id: '019_activity_comment_actions',
+    sql: `
+CREATE TABLE activity_log_new (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  occurred_at  TEXT    NOT NULL,
+  entity_type  TEXT    NOT NULL CHECK (entity_type IN ('epico', 'outcome', 'tarefa')),
+  entity_id    INTEGER NOT NULL,
+  entity_title TEXT    NOT NULL,
+  context      TEXT,
+  action       TEXT    NOT NULL CHECK (action IN ('criado', 'editado', 'status_alterado', 'flag_adicionada',
+                                                   'flag_removida', 'movido_lixeira', 'restaurado', 'excluido',
+                                                   'comentado', 'anexo_adicionado')),
+  changes      TEXT,
+  user_id      INTEGER,
+  user_name    TEXT,
+  origin       TEXT    NOT NULL CHECK (origin IN ('web', 'mcp', 'sistema', 'historico'))
+);
+INSERT INTO activity_log_new SELECT id, occurred_at, entity_type, entity_id, entity_title, context, action, changes,
+       user_id, user_name, origin FROM activity_log;
+DROP TABLE activity_log;
+ALTER TABLE activity_log_new RENAME TO activity_log;
+CREATE INDEX idx_activity_when   ON activity_log(occurred_at);
+CREATE INDEX idx_activity_entity ON activity_log(entity_type, entity_id, occurred_at);
+CREATE INDEX idx_activity_user   ON activity_log(user_id, occurred_at);
+`,
+  },
 ];
 

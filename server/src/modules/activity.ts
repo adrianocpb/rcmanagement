@@ -29,6 +29,8 @@ export const ACTIVITY_ACTIONS = [
   'movido_lixeira',
   'restaurado',
   'excluido',
+  'comentado',
+  'anexo_adicionado',
 ] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 export type Changes = Record<string, { de: unknown; para: unknown }>;
@@ -183,7 +185,7 @@ export function tracked<T>(db: DB, type: ActivityEntity, id: number, write: () =
 }
 
 /**
- * Registra uma ação sem diferença de campos (lixeira, restauração, exclusão, flag).
+ * Registra uma ação sem diferença de campos (lixeira, restauração, exclusão, flag, comentário, anexo).
  * Para "excluido", chame ANTES de apagar (o item precisa existir para o título ser lido).
  */
 export function logAction(db: DB, type: ActivityEntity, id: number, action: ActivityAction, changes?: Changes | null, userId?: number | null) {
