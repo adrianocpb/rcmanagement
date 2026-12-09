@@ -7,6 +7,7 @@ import { DataTable, type Column } from '../components/DataTable';
 import { HorizonFilter, HorizonSelect } from '../components/HorizonSelect';
 import { boardOrderKey, StatusSelect } from '../components/StatusSelect';
 import { TrashButton } from '../components/TrashButton';
+import { isItemOverdue, OverdueBadge, OverdueColumnBadge, OverdueFilter, StatusFilter } from '../components/ItemFilters';
 import { Avatar, EmptyState, HorizonBadge, ErrorText, Field, Modal, PageHeader, ProgressBar, Spinner, StatusPill, ViewToggle, type BoardView } from '../components/ui';
 import { api, type Epic } from '../lib/api';
 import { fmtDate, fmtDateOfInstant } from '../lib/format';
@@ -25,6 +26,8 @@ export const pct = (done: number, total: number) => (total ? Math.round((done / 
 type EpicSort = 'manual' | 'name' | 'created_at';
 
 const epicProgress = (e: Epic) => pct(e.tasks_done, e.tasks_count);
+/** Épico aberto com a data final vencida. */
+export const isEpicOverdue = (e: Epic) => isItemOverdue(e, e.end_date);
 
 function EpicBoardCard({ epic: e, overlay }: { epic: Epic; overlay?: boolean }) {
   const progress = epicProgress(e);
@@ -50,6 +53,11 @@ function EpicBoardCard({ epic: e, overlay }: { epic: Epic; overlay?: boolean }) 
         </span>
         {!e.active && <span className="ml-auto">Inativo</span>}
       </div>
+      {isEpicOverdue(e) && (
+        <div className="mt-1.5">
+          <OverdueBadge title={`Data final ${fmtDate(e.end_date)} vencida`} />
+        </div>
+      )}
     </BoardCard>
   );
 }
@@ -62,12 +70,20 @@ export function EpicsPage() {
     sort: 'manual' as EpicSort,
     showInactive: false,
     horizon: '',
+    status: '',
+    overdue: false,
   });
   const { showInactive } = prefs;
   const { data: allEpics, isLoading, error } = useEpics(showInactive);
   const { data: statuses } = useStatuses();
   const [editing, setEditing] = useState<Epic | { status_id: number } | 'new' | null>(null);
-  const epics = (allEpics ?? []).filter((e) => !prefs.horizon || e.horizon === prefs.horizon);
+  const epics = (allEpics ?? []).filter(
+    (e) =>
+      (!prefs.horizon || e.horizon === prefs.horizon) &&
+      (!prefs.status || String(e.status_id) === prefs.status) &&
+      (!prefs.overdue || isEpicOverdue(e)),
+  );
+  const filtered = !!(prefs.horizon || prefs.status || prefs.overdue);
   const sortColumn = (l: Epic[]) =>
     prefs.sort === 'name'
       ? [...l].sort((a, b) => a.name.localeCompare(b.name))
@@ -97,7 +113,16 @@ export function EpicsPage() {
         </div>
       ),
     },
-    { key: 'period', label: 'Período', sort: (e) => e.start_date, render: (e) => `${fmtDate(e.start_date)} → ${fmtDate(e.end_date)}` },
+    {
+      key: 'period',
+      label: 'Período',
+      sort: (e) => e.end_date,
+      render: (e) => (
+        <span className={isEpicOverdue(e) ? 'font-semibold text-red-600' : ''} title={isEpicOverdue(e) ? 'Atrasado: data final vencida' : undefined}>
+          {fmtDate(e.start_date)} → {fmtDate(e.end_date)}
+        </span>
+      ),
+    },
     { key: 'created', label: 'Criado em', sort: (e) => e.created_at, render: (e) => fmtDateOfInstant(e.created_at), defaultDir: -1 },
   ];
 
@@ -123,6 +148,12 @@ export function EpicsPage() {
               </select>
             )}
             <HorizonFilter value={prefs.horizon} onChange={(horizon) => setPrefs((p) => ({ ...p, horizon }))} />
+            <StatusFilter value={prefs.status} onChange={(status) => setPrefs((p) => ({ ...p, status }))} />
+            <OverdueFilter
+              value={prefs.overdue}
+              onChange={(overdue) => setPrefs((p) => ({ ...p, overdue }))}
+              title="Épicos abertos (nem concluídos nem cancelados) com a data final vencida"
+            />
             <label
               className={`flex items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-sm text-slate-600${showInactive ? ' filter-active' : ''}`}
             >
@@ -151,6 +182,8 @@ export function EpicsPage() {
           onOpen={(e) => navigate(`/epicos/${e.id}`)}
           onAdd={(status_id) => setEditing({ status_id })}
           noun={{ one: 'épico', many: 'épicos' }}
+          columnBadge={(list) => <OverdueColumnBadge count={list.filter(isEpicOverdue).length} noun="épico(s)" />}
+          statusFilter={prefs.status ? Number(prefs.status) : undefined}
         />
       ) : (
         <DataTable
@@ -158,8 +191,8 @@ export function EpicsPage() {
           columns={columns}
           defaultSort={{ key: 'status', dir: 1 }}
           onRowClick={(e) => navigate(`/epicos/${e.id}`)}
-          rowClassName={(e) => (e.active ? '' : 'opacity-60')}
-          empty="Nenhum épico cadastrado."
+          rowClassName={(e) => `${e.active ? '' : 'opacity-60'}${isEpicOverdue(e) ? ' bg-red-50/40' : ''}`}
+          empty={filtered ? 'Nenhum épico encontrado com esses filtros.' : 'Nenhum épico cadastrado.'}
           count={(n) => `${n} épico(s)`}
         />
       )}
