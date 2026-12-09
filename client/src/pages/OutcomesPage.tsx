@@ -11,6 +11,7 @@ import { FlagBadge, FlagControl, FlagEventText } from '../components/Flag';
 import { Comments } from '../components/TaskComments';
 import { OriginRequestCard } from '../components/Requests';
 import { TrashButton } from '../components/TrashButton';
+import { isItemOverdue, OverdueBadge, OverdueColumnBadge, OverdueFilter, StatusFilter } from '../components/ItemFilters';
 import { TaskTable } from '../components/TaskTable';
 import { useTaskModal } from '../components/TaskModal';
 import { Avatar, ErrorText, HorizonBadge, Field, Modal, OutcomeTag, PageHeader, ProgressBar, Spinner, StatusPill, ViewToggle, type BoardView } from '../components/ui';
@@ -29,6 +30,9 @@ export function indicatorProgress(o: Outcome): number | null {
   if (b == null || t == null || c == null || b === t) return null;
   return Math.max(0, Math.min(100, Math.round(((c - b) / (t - b)) * 100)));
 }
+
+/** Outcome aberto com a data alvo vencida (mesmo critério do dashboard). */
+export const isOutcomeOverdue = (o: Outcome) => isItemOverdue(o, o.target_date);
 
 function fmtValue(v: number | null, unit: string | null) {
   if (v == null) return '—';
@@ -138,6 +142,7 @@ function OutcomeBoardCard({ outcome: o, overlay }: { outcome: Outcome; overlay?:
         </span>
         <IceBadge score={o.ice_score} compact />
         <FlagBadge item={o} />
+        {isOutcomeOverdue(o) && <OverdueBadge title={`Data alvo ${fmtDate(o.target_date)} vencida`} />}
         {o.comments_count > 0 && (
           <span className="inline-flex items-center gap-0.5" title={`${o.comments_count} comentário(s)`}>
             <MessageSquare size={12} /> {o.comments_count}
@@ -158,6 +163,8 @@ export function OutcomesPage() {
     showInactive: false,
     epic: '',
     horizon: '',
+    status: '',
+    overdue: false,
   });
   const { showInactive } = prefs;
   const sort: OutcomeSort = isOutcomeSort(prefs.sort) ? prefs.sort : 'manual';
@@ -165,7 +172,14 @@ export function OutcomesPage() {
   const { data: epics } = useEpics();
   const { data: statuses } = useStatuses();
   const [editing, setEditing] = useState<{ status_id?: number } | null>(null);
-  const list = outcomes?.filter((o) => (!prefs.epic || String(o.epic_id) === prefs.epic) && (!prefs.horizon || o.horizon === prefs.horizon)) ?? [];
+  const list =
+    outcomes?.filter(
+      (o) =>
+        (!prefs.epic || String(o.epic_id) === prefs.epic) &&
+        (!prefs.horizon || o.horizon === prefs.horizon) &&
+        (!prefs.status || String(o.status_id) === prefs.status) &&
+        (!prefs.overdue || isOutcomeOverdue(o)),
+    ) ?? [];
   const sortColumn = (l: Outcome[]) =>
     sort === 'manual'
       ? byBoardPosition(l)
@@ -213,7 +227,16 @@ export function OutcomesPage() {
     },
     { key: 'flag', label: 'Flag', sort: (o) => (o.flagged_at ? 0 : 1), render: (o) => <FlagBadge item={o} /> },
     { key: 'ice', label: 'ICE', sort: (o) => o.ice_score, render: (o) => <IceBadge score={o.ice_score} compact />, defaultDir: -1 },
-    { key: 'target', label: 'Data alvo', sort: (o) => o.target_date, render: (o) => fmtDate(o.target_date) },
+    {
+      key: 'target',
+      label: 'Data alvo',
+      sort: (o) => o.target_date,
+      render: (o) => (
+        <span className={isOutcomeOverdue(o) ? 'font-semibold text-red-600' : ''} title={isOutcomeOverdue(o) ? 'Atrasado: data alvo vencida' : undefined}>
+          {fmtDate(o.target_date)}
+        </span>
+      ),
+    },
     { key: 'created', label: 'Criado em', sort: (o) => o.created_at, render: (o) => fmtDateOfInstant(o.created_at), defaultDir: -1 },
   ];
 
@@ -257,6 +280,12 @@ export function OutcomesPage() {
               ))}
             </select>
             <HorizonFilter value={prefs.horizon} onChange={(horizon) => setPrefs((p) => ({ ...p, horizon }))} />
+            <StatusFilter value={prefs.status} onChange={(status) => setPrefs((p) => ({ ...p, status }))} />
+            <OverdueFilter
+              value={prefs.overdue}
+              onChange={(overdue) => setPrefs((p) => ({ ...p, overdue }))}
+              title="Outcomes abertos (nem concluídos nem cancelados) com a data alvo vencida"
+            />
             <label
               className={`flex items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-sm text-slate-600${showInactive ? ' filter-active' : ''}`}
             >
@@ -284,6 +313,8 @@ export function OutcomesPage() {
           onOpen={(o) => navigate(`/outcomes/${o.id}`)}
           onAdd={(status_id) => setEditing({ status_id })}
           noun={{ one: 'outcome', many: 'outcomes' }}
+          columnBadge={(l) => <OverdueColumnBadge count={l.filter(isOutcomeOverdue).length} noun="outcome(s)" />}
+          statusFilter={prefs.status ? Number(prefs.status) : undefined}
         />
       ) : (
         <DataTable
@@ -291,7 +322,7 @@ export function OutcomesPage() {
           columns={columns}
           defaultSort={{ key: 'status', dir: 1 }}
           onRowClick={(o) => navigate(`/outcomes/${o.id}`)}
-          rowClassName={(o) => (o.active ? '' : 'opacity-60')}
+          rowClassName={(o) => `${o.active ? '' : 'opacity-60'}${isOutcomeOverdue(o) ? ' bg-red-50/40' : ''}`}
           empty="Nenhum outcome encontrado."
           count={(n) => `${n} outcome(s)`}
         />
