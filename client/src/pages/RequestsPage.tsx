@@ -356,7 +356,7 @@ function ConvertModal({
       <OutcomeFormModal
         title={`Aprovar solicitação #${r.id} como outcome`}
         banner={banner}
-        prefill={{ name: r.title, description, indicator_name: r.success_indicator ?? '' }}
+        prefill={{ name: r.title, description, indicator_name: r.success_indicator ?? '', requester_id: r.requester_id }}
         submit={submit}
         onClose={onCancel}
         onSaved={onDone}

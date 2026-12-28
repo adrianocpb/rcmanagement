@@ -51,7 +51,8 @@ H1 = negócio atual (core), H2 = expansão/emergente, H3 = novas apostas de futu
 Boas práticas:
 1. Chame "contexto" para conhecer status, setores e pessoas (ids) antes de criar ou editar.
 2. Antes de criar qualquer item, use "buscar" para verificar se já existe algo igual ou parecido.
-3. Ligue cada outcome ao épico certo e cada tarefa ao outcome certo (a tarefa herda o épico do outcome).
+3. Ligue cada outcome ao épico certo e cada tarefa ao outcome certo (a tarefa herda o épico e,
+   se você não informar outro, o solicitante do outcome).
 4. Antes de chamar uma ferramenta que grava (criar_*, atualizar_*, flag, comentar, anexar_arquivo), mostre ao
    usuário exatamente o que será gravado (o texto do comentário; nome, tipo e tamanho do arquivo e onde ele
    será anexado) e espere a confirmação dele.
@@ -95,6 +96,7 @@ const outcomeSummary = (o: Row) => ({
   epico: { id: o.epic_id, nome: o.epic_name },
   status: o.status_name,
   responsavel: o.owner_name,
+  solicitante: o.requester_name,
   indicador: o.indicator_name
     ? { nome: o.indicator_name, unidade: o.indicator_unit, atual: o.baseline_value, meta: o.target_value, resultado: o.current_value }
     : null,
@@ -243,6 +245,10 @@ const outcomeFields = {
   horizon,
   description: text().nullable().optional(),
   owner_id: id.nullable().optional().describe('Responsável (id de pessoa)'),
+  requester_id: id
+    .nullable()
+    .optional()
+    .describe('Solicitante: quem pediu (id de pessoa ou solicitante). As tarefas do outcome herdam; ao trocar, acompanham as que não foram alteradas manualmente'),
   status_id: id.optional().describe('Coluna do quadro (id de status). Vazio = status padrão'),
   start_date: date.nullable().optional(),
   target_date: date.nullable().optional().describe('Data alvo'),
@@ -586,7 +592,7 @@ export function buildMcpServer(db: DB, user: AuthUser) {
       inputSchema: {
         title: text(200).min(1).describe('Título da tarefa'),
         sector_id: id.describe('Setor (ver "contexto")'),
-        requester_id: id.describe('Quem pediu (id de pessoa ou solicitante)'),
+        requester_id: id.optional().describe('Quem pediu (id de pessoa ou solicitante). Vazio = herda o solicitante do outcome; obrigatório se não houver outcome ou se ele não tiver solicitante'),
         assignee_id: id.describe('Responsável pela execução (id de pessoa)'),
         ...taskFields,
       },
@@ -609,7 +615,7 @@ export function buildMcpServer(db: DB, user: AuthUser) {
   );
 
   const OUTCOME_KEYS = [
-    'epic_id', 'name', 'description', 'owner_id', 'status_id', 'start_date', 'target_date', 'indicator_name', 'indicator_unit',
+    'epic_id', 'name', 'description', 'owner_id', 'requester_id', 'status_id', 'start_date', 'target_date', 'indicator_name', 'indicator_unit',
     'baseline_value', 'target_value', 'current_value', 'ice_impact', 'ice_confidence', 'ice_ease', 'active', 'horizon',
   ];
   server.registerTool(

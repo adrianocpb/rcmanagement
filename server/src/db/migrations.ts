@@ -526,5 +526,12 @@ CREATE INDEX idx_activity_entity ON activity_log(entity_type, entity_id, occurre
 CREATE INDEX idx_activity_user   ON activity_log(user_id, occurred_at);
 `,
   },
+  {
+    // Solicitante do outcome (opcional): as tarefas ligadas a ele herdam essa pessoa.
+    id: '020_outcome_requester',
+    sql: `
+ALTER TABLE outcomes ADD COLUMN requester_id INTEGER REFERENCES users(id);
+`,
+  },
 ];
 

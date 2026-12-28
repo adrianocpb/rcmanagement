@@ -340,7 +340,7 @@ export function convertRequest(db: DB, id: number, input: unknown, user: AuthUse
         user.id,
       );
     } else if (type === 'outcome') {
-      created = createOutcome(db, data);
+      created = createOutcome(db, { ...data, requester_id: data.requester_id === undefined ? row.requester_id : data.requester_id });
     } else {
       created = createEpic(db, data);
     }

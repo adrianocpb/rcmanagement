@@ -76,7 +76,7 @@ const SNAPSHOT_SQL: Record<ActivityEntity, string> = {
       LEFT JOIN statuses s ON s.id = t.status_id
      WHERE t.id = ?`,
   outcome: `
-    SELECT o.name AS nome, o.description AS descricao, e.name AS epico, u.name AS responsavel, s.name AS status,
+    SELECT o.name AS nome, o.description AS descricao, e.name AS epico, u.name AS responsavel, rq.name AS solicitante, s.name AS status,
            o.horizon AS horizonte, o.start_date AS inicio, o.target_date AS data_alvo,
            o.indicator_name AS indicador, o.indicator_unit AS indicador_unidade, o.baseline_value AS indicador_atual,
            o.target_value AS indicador_meta, o.current_value AS indicador_resultado, o.ice_impact AS ice_impacto,
@@ -84,6 +84,7 @@ const SNAPSHOT_SQL: Record<ActivityEntity, string> = {
       FROM outcomes o
       LEFT JOIN epics e ON e.id = o.epic_id
       LEFT JOIN users u ON u.id = o.owner_id
+      LEFT JOIN users rq ON rq.id = o.requester_id
       LEFT JOIN statuses s ON s.id = o.status_id
      WHERE o.id = ?`,
   epico: `

@@ -196,6 +196,7 @@ export function OutcomesPage() {
     { key: 'horizon', label: 'Horizonte', sort: (o) => o.horizon, render: (o) => (o.horizon ? <HorizonBadge horizon={o.horizon} full /> : '—') },
     { key: 'status', label: 'Status', sort: order, render: (o) => <StatusPill name={o.status_name} color={o.status_color} /> },
     { key: 'owner', label: 'Responsável', sort: (o) => o.owner_name, render: (o) => o.owner_name ?? '—' },
+    { key: 'requester', label: 'Solicitante', sort: (o) => o.requester_name, render: (o) => o.requester_name ?? '—' },
     {
       key: 'indicator',
       label: 'Indicador (atual → meta · resultado)',
@@ -392,8 +393,9 @@ export function OutcomeDetailPage() {
           <div className="mt-3">
             <FlagControl item={o} url={`/outcomes/${o.id}/flag`} onChanged={() => Promise.all(['outcome', 'outcomes'].map((k) => qc.invalidateQueries({ queryKey: [k] })))} />
           </div>
-          <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-3">
             <Info label="Responsável" value={o.owner_name ?? '—'} />
+            <Info label="Solicitante" value={o.requester_name ?? '—'} />
             <Info label="Criado em" value={fmtDateOfInstant(o.created_at)} />
             <Info label="Período" value={`${fmtDate(o.start_date)} → ${fmtDate(o.target_date)}`} />
             <div>
@@ -466,7 +468,7 @@ export function OutcomeFormModal({
   title?: string;
   banner?: ReactNode;
   /** Textos iniciais de um novo outcome (ex.: vindos de uma solicitação). */
-  prefill?: { name?: string; description?: string; indicator_name?: string };
+  prefill?: { name?: string; description?: string; indicator_name?: string; requester_id?: number };
   /** Substitui a criação padrão (ex.: aprovar uma solicitação convertendo-a em outcome). */
   submit?: (body: Record<string, unknown>) => Promise<unknown>;
   onSaved?: () => void;
@@ -486,6 +488,7 @@ export function OutcomeFormModal({
     description: s(outcome?.description ?? prefill?.description),
     epic_id: s(outcome?.epic_id ?? defaultEpicId),
     owner_id: s(outcome?.owner_id),
+    requester_id: s(outcome ? outcome.requester_id : prefill?.requester_id),
     status_id: s(outcome?.status_id ?? defaultStatusId),
     horizon: s(outcome?.horizon),
     start_date: s(outcome?.start_date),
@@ -505,7 +508,7 @@ export function OutcomeFormModal({
   const save = useMutation({
     mutationFn: () => (outcome ? api.put(`/outcomes/${outcome.id}`, f) : submit ? submit(f) : api.post('/outcomes', f)),
     onSuccess: async () => {
-      await Promise.all(['outcomes', 'outcome', 'epics', 'epic', 'tasks'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+      await Promise.all(['outcomes', 'outcome', 'epics', 'epic', 'tasks', 'task'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
       (onSaved ?? onClose)();
     },
   });
@@ -575,7 +578,7 @@ export function OutcomeFormModal({
           </div>
         </Field>
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Épico" required>
+          <Field label="Épico" required className="sm:col-span-3">
             <select
               className="input"
               value={f.epic_id}
@@ -598,6 +601,16 @@ export function OutcomeFormModal({
             <select className="input" value={f.owner_id} onChange={set('owner_id')}>
               <option value="">—</option>
               {users?.filter((u) => (u.active && u.role !== 'requester') || String(u.id) === f.owner_id).map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Solicitante (as tarefas herdam)">
+            <select className="input" value={f.requester_id} onChange={set('requester_id')}>
+              <option value="">—</option>
+              {users?.filter((u) => u.active || String(u.id) === f.requester_id).map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.name}
                 </option>
