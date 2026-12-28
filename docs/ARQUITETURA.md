@@ -49,7 +49,7 @@ Todas as tabelas têm PK `id INTEGER AUTOINCREMENT` e `created_at`/`updated_at` 
 | `sectors` | name (único), active | Lista plana, sem hierarquia. |
 | `statuses` | name, color, position, **is_default**, **is_start_status**, **is_completion_status**, **counts_in_wip**, **is_cancel_status**, active | `position` = ordem das colunas. Só um `is_default`. |
 | `epics` | name, description, okr (texto), owner_id → users, **status_id → statuses**, board_position, start_date, end_date, active | Mesmas colunas das tarefas (migration `012`). A coluna antiga `status` (planejado/em andamento/...) não é mais usada. |
-| `outcomes` | **epic_id → epics (obrigatório)**, name, description, owner_id, **status_id → statuses**, board_position, color, start_date, target_date, indicator_name, indicator_unit, baseline_value, target_value, current_value, ice_impact, ice_confidence, ice_ease, ice_score, active | Indicador principal embutido (1:1) — sem tabela extra. |
+| `outcomes` | **epic_id → epics (obrigatório)**, name, description, owner_id, requester_id?, **status_id → statuses**, board_position, color, start_date, target_date, indicator_name, indicator_unit, baseline_value, target_value, current_value, ice_impact, ice_confidence, ice_ease, ice_score, active | Indicador principal embutido (1:1) — sem tabela extra. |
 | `tasks` | title, description, notes, **sector_id**, **requester_id**, **assignee_id**, epic_id?, outcome_id?, **status_id**, priority, estimated_hours?, planned_start_date?, planned_end_date?, board_position, started_at?, completed_at?, created_by, created_at, deleted_at? | `deleted_at` = exclusão lógica. |
 | `task_status_history` | task_id → tasks, from_status_id? (NULL = criação), to_status_id, changed_by → users, changed_at | Base para análises futuras de gargalo e tempo por etapa. |
 
@@ -132,6 +132,13 @@ outcome muda de épico). Uma tarefa pode estar ligada diretamente a um épico se
   restaurar o épico os traz de volta; um outcome cujo épico está na lixeira só volta com o épico. As
   tarefas nunca vão junto: enquanto o épico/outcome está na lixeira, elas só deixam de mostrá-lo; na
   exclusão definitiva o vínculo (`epic_id`/`outcome_id`) é removido.
+- **Solicitante do outcome** (migration `020`): `outcomes.requester_id`, opcional. A tarefa criada sem
+  solicitante herda o do outcome (sem outcome, ou com outcome sem solicitante, o campo é obrigatório) e
+  pode ter outro, escolhido manualmente. Trocar o solicitante do outcome atualiza as tarefas cujo
+  solicitante ainda é igual ao anterior do outcome (cada uma com seu evento no log); as demais são
+  consideradas alteradas manualmente e não mudam. Preencher um outcome que estava sem solicitante, ou
+  limpar o campo, não altera tarefas existentes. Tarefa que troca de outcome segue a mesma regra. Na
+  edição do outcome, não enviar mantém; enviar vazio limpa.
 - **Horizontes** (migration `016`, `server/src/lib/horizons.ts`): coluna `horizon` (`H1`, `H2`, `H3` ou
   nulo) em `epics` e `outcomes`. Na edição, não enviar mantém; enviar vazio limpa. Filtro `horizon`
   nas tarefas (horizonte herdado: `COALESCE(horizonte do outcome, horizonte do épico)`), no dashboard

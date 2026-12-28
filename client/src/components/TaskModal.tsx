@@ -350,15 +350,24 @@ export function TaskForm({
   const { data: epics } = useEpics();
   const { data: outcomes } = useOutcomes();
 
-  // Valores padrão de uma nova tarefa: status padrão e o próprio usuário como solicitante.
+  // Valor padrão de uma nova tarefa: status padrão.
   useEffect(() => {
     if (task) return;
     setF((p) => ({
       ...p,
       status_id: p.status_id || String(statuses?.find((s) => s.is_default && s.active)?.id ?? statuses?.find((s) => s.active)?.id ?? ''),
-      requester_id: p.requester_id || String(user?.id ?? ''),
     }));
-  }, [statuses, user, task]);
+  }, [statuses, task]);
+
+  // Solicitante escolhido à mão (ou vindo de uma solicitação) não é trocado pelo do outcome.
+  const [requesterChosen, setRequesterChosen] = useState(!task && !!defaults?.requester_id);
+  const requesterOf = (outcomeId: string) => outcomes?.find((x) => String(x.id) === outcomeId)?.requester_id ?? null;
+  // Nova tarefa: herda o solicitante do outcome; sem ele, o próprio usuário.
+  const inheritedRequester = String(requesterOf(f.outcome_id) ?? user?.id ?? '');
+  useEffect(() => {
+    if (task || requesterChosen) return;
+    setF((p) => ({ ...p, requester_id: inheritedRequester }));
+  }, [task, requesterChosen, inheritedRequester]);
 
   const filteredOutcomes = useMemo(
     () => (outcomes ?? []).filter((o) => !f.epic_id || String(o.epic_id) === f.epic_id),
@@ -367,7 +376,16 @@ export function TaskForm({
 
   const onOutcome = (value: string) => {
     const o = outcomes?.find((x) => String(x.id) === value);
-    setF((p) => ({ ...p, outcome_id: value, epic_id: o ? String(o.epic_id) : p.epic_id }));
+    setF((p) => {
+      // Edição: só acompanha o novo outcome se o solicitante atual era o herdado do anterior.
+      const inherited = !!task && !requesterChosen && p.requester_id === String(requesterOf(p.outcome_id) ?? '');
+      return {
+        ...p,
+        outcome_id: value,
+        epic_id: o ? String(o.epic_id) : p.epic_id,
+        requester_id: inherited && o?.requester_id ? String(o.requester_id) : p.requester_id,
+      };
+    });
   };
   const onEpic = (value: string) =>
     setF((p) => {
@@ -428,7 +446,10 @@ export function TaskForm({
           </select>
         </Field>
         <Field label="Solicitante" required>
-          <select className="input" value={f.requester_id} onChange={set('requester_id')} required>
+          <select className="input" value={f.requester_id} onChange={(e) => {
+              setRequesterChosen(true);
+              set('requester_id')(e);
+            }} required>
             <option value="">Selecione…</option>
             {activeOrCurrent(users, f.requester_id).map((u) => (
               <option key={u.id} value={u.id}>

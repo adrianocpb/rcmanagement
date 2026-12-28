@@ -26,7 +26,7 @@ export const createTaskSchema = z.object({
   description: optionalText,
   notes: optionalText,
   sector_id: requiredId,
-  requester_id: requiredId,
+  requester_id: optionalId, // vazio → herda o solicitante do outcome (obrigatório se não houver de quem herdar)
   assignee_id: requiredId,
   status_id: optionalId, // vazio → status padrão configurado
   epic_id: optionalId,
@@ -213,6 +213,13 @@ function resolveEpicFromOutcome(db: DB, epicId: number | null, outcomeId: number
   return outcome.epic_id;
 }
 
+/** Solicitante do outcome, que as tarefas ligadas a ele herdam quando não informam outro. */
+function outcomeRequester(db: DB, outcomeId: number | null | undefined): number | null {
+  if (outcomeId == null) return null;
+  const o = db.prepare('SELECT requester_id FROM outcomes WHERE id = ?').get(outcomeId) as { requester_id: number | null } | undefined;
+  return o?.requester_id ?? null;
+}
+
 function recordHistory(db: DB, taskId: number, from: number | null, to: number, userId: number, at: string) {
   db.prepare(
     'INSERT INTO task_status_history (task_id, from_status_id, to_status_id, changed_by, changed_at) VALUES (?, ?, ?, ?, ?)',
@@ -237,10 +244,12 @@ export function createTask(db: DB, input: unknown, userId: number, now = nowIso(
   }
   const status = activeStatus(db, statusId);
   requireRow(db, 'sectors', d.sector_id, 'Setor');
-  requireRow(db, 'users', d.requester_id, 'Solicitante');
   requireRow(db, 'users', d.assignee_id, 'Responsável');
   requireRow(db, 'epics', d.epic_id, 'Épico');
   const epicId = resolveEpicFromOutcome(db, d.epic_id, d.outcome_id);
+  const requesterId = d.requester_id ?? outcomeRequester(db, d.outcome_id);
+  if (requesterId == null) throw badRequest('Solicitante é obrigatório.');
+  requireRow(db, 'users', requesterId, 'Solicitante');
   const dates = applyStatusEntry({ started_at: null, completed_at: null }, status, now);
 
   const id = db.transaction(() => {
@@ -256,7 +265,7 @@ export function createTask(db: DB, input: unknown, userId: number, now = nowIso(
         d.description,
         d.notes,
         d.sector_id,
-        d.requester_id,
+        requesterId,
         d.assignee_id,
         epicId,
         d.outcome_id,
@@ -316,6 +325,12 @@ function writeTask(db: DB, id: number, input: unknown, userId: number, now: stri
     | null;
   const epicId = resolveEpicFromOutcome(db, epicIdInput ?? null, outcomeId ?? null);
 
+  // Trocou de outcome sem informar solicitante: se o atual era o herdado, passa a ser o do novo outcome.
+  let requesterId = pick('requester_id') as number;
+  if (!has('requester_id') && outcomeId !== current.outcome_id && requesterId === outcomeRequester(db, current.outcome_id as number | null)) {
+    requesterId = outcomeRequester(db, outcomeId) ?? requesterId;
+  }
+
   let dates = { started_at: current.started_at, completed_at: current.completed_at };
   const newStatusId = (d.status_id ?? current.status_id) as number;
   const statusChanged = newStatusId !== current.status_id;
@@ -348,7 +363,7 @@ function writeTask(db: DB, id: number, input: unknown, userId: number, now: stri
       text('description'),
       text('notes'),
       pick('sector_id'),
-      pick('requester_id'),
+      requesterId,
       pick('assignee_id'),
       epicId,
       outcomeId ?? null,

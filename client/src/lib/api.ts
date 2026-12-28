@@ -131,6 +131,9 @@ export interface Outcome {
   description: string | null;
   owner_id: number | null;
   owner_name: string | null;
+  /** Quem pediu; as tarefas do outcome herdam. */
+  requester_id: number | null;
+  requester_name: string | null;
   /** Coluna do quadro (mesmos status das tarefas). */
   status_id: number;
   status_name: string;
