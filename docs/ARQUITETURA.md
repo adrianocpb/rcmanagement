@@ -228,7 +228,8 @@ fora da lixeira:
 | Meta atingida | Outcomes (não cancelados) com progresso de 100% |
 | Atrasados | Abertos com data alvo anterior a hoje |
 | Tempo médio com flag | Mesma regra das tarefas, com as flags dos outcomes |
-| Gráficos | Progresso do indicador por outcome (na cor do outcome), entregas (tarefas concluídas × em aberto) e distribuição por status |
+| Por solicitante | Outcomes de quem pediu: concluídos, em aberto no prazo e atrasados; não conta os cancelados. Sem solicitante aparece por último |
+| Gráficos | Progresso do indicador por outcome (na cor do outcome), entregas (tarefas concluídas × em aberto), outcomes por solicitante e distribuição por status |
 
 ## 7. Datas e fuso horário
 

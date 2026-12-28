@@ -142,4 +142,28 @@ describe('dashboard: visão outcomes', () => {
     const mine = (await ctx.agent.get(`/api/dashboard/outcomes?epic_id=${e.id}&owner_id=1`).expect(200)).body;
     expect(mine.total).toBe(1);
   });
+
+  it('outcomes por solicitante: concluídos, abertos e atrasados, sem os cancelados', async () => {
+    const e = (await ctx.agent.post('/api/epics').send({ name: 'Épico Solicitantes' }).expect(201)).body;
+    const statuses = (await ctx.agent.get('/api/statuses').expect(200)).body as { id: number; is_completion_status: number }[];
+    const done = statuses.find((s) => s.is_completion_status)!.id;
+    const canceled = (await ctx.agent.post('/api/statuses').send({ name: 'Cancelado', color: '#5c5c58', is_cancel_status: true }).expect(201)).body.id;
+    const add = (extra: Record<string, unknown>) => ctx.agent.post('/api/outcomes').send({ name: 'O', epic_id: e.id, ...extra }).expect(201);
+    await add({});
+    await add({});
+    await add({});
+    await add({ requester_id: 3 });
+    await add({ requester_id: 2, status_id: done, target_date: '2020-01-01' });
+    await add({ requester_id: 2, target_date: '2020-01-01' });
+    await add({ requester_id: 2, status_id: canceled });
+    await add({ requester_id: 4, status_id: canceled });
+
+    const d = (await ctx.agent.get(`/api/dashboard/outcomes?epic_id=${e.id}`).expect(200)).body;
+    expect(d.by_requester).toMatchObject([
+      { requester_id: 2, completed: 1, open: 1, overdue: 1 },
+      { requester_id: 3, completed: 0, open: 1, overdue: 0 },
+      { requester_id: null, name: null, completed: 0, open: 3, overdue: 0 },
+    ]);
+    expect(d.by_requester[0].name).toBeTruthy();
+  });
 });

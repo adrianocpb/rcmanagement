@@ -15,6 +15,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Link } from 'react-router-dom';
 import { ErrorText, PageHeader, Spinner } from '../components/ui';
 import { api, qs, type DashboardData, type OutcomeDashboardData } from '../lib/api';
 import { HORIZON, HORIZON_KEYS, addDays, fmtDate, fmtDays, fmtHours, fmtNumber, fmtShortDate, outcomeColor, todayLocal } from '../lib/format';
@@ -27,6 +28,7 @@ const C = {
   completed: '#0e0e0e',
   avg: '#0e0e0e',
   aging: ['#d6d6d0', '#a3a39d', '#5c5c58', '#0e0e0e'],
+  overdue: '#ba373b',
   grid: '#d6d6d0',
   axis: '#5c5c58',
 };
@@ -431,43 +433,17 @@ function OutcomesBody({ data }: { data: OutcomeDashboardData }) {
       <div className="grid gap-4 lg:grid-cols-2">
         <ChartCard title="Progresso do indicador" subtitle="Outcomes abertos: quanto do caminho Atual → Meta o Resultado já percorreu" className="lg:col-span-2">
           {data.progress.length ? (
-            <ResponsiveContainer width="100%" height={Math.max(140, data.progress.length * 40)}>
-              <BarChart data={data.progress} layout="vertical" margin={{ top: 0, right: 48, left: 8, bottom: 0 }}>
-                <XAxis type="number" hide domain={[0, 100]} />
-                <YAxis type="category" dataKey="name" width={240} tick={{ fontSize: 12, fill: '#2e2e2c' }} tickLine={false} axisLine={false} />
-                <Tooltip
-                  cursor={{ fill: 'rgba(15,23,42,0.04)' }}
-                  content={({ active, payload }) => {
-                    const p = active ? (payload?.[0]?.payload as OutcomeDashboardData['progress'][number] | undefined) : undefined;
-                    if (!p) return null;
-                    return (
-                      <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg">
-                        <div className="font-medium text-slate-900">{p.name}</div>
-                        <div className="mb-1 text-slate-500">Épico: {p.epic_name}</div>
-                        <div className="text-slate-600">
-                          {p.indicator_name}: atual {val(p.baseline, p.unit)} → meta {val(p.target, p.unit)} · resultado{' '}
-                          <b className="text-slate-900">{val(p.current, p.unit)}</b>
-                        </div>
-                        <div className="text-slate-600">
-                          Progresso: <b className="text-slate-900">{p.progress}%</b>
-                        </div>
-                      </div>
-                    );
-                  }}
-                />
-                <Bar
-                  dataKey="progress"
-                  radius={[0, 4, 4, 0]}
-                  maxBarSize={22}
-                  isAnimationActive={false}
-                  label={{ position: 'right', fontSize: 12, fill: '#2e2e2c', formatter: (v: unknown) => `${v}%` }}
-                >
-                  {data.progress.map((p) => (
-                    <Cell key={p.id} fill={outcomeColor(p.color).dot} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+            <BarRows
+              max={100}
+              rows={data.progress.map((p) => ({
+                key: p.id,
+                label: p.name,
+                to: `/outcomes/${p.id}`,
+                detail: `${p.indicator_name ?? 'Indicador'}: atual ${val(p.baseline, p.unit)} → meta ${val(p.target, p.unit)} · resultado ${val(p.current, p.unit)}`,
+                value: `${p.progress}%`,
+                segments: [{ name: 'Progresso (%)', value: p.progress, color: outcomeColor(p.color).dot }],
+              }))}
+            />
           ) : (
             <div className="flex h-[140px] items-center justify-center text-sm text-slate-400">
               Nenhum outcome aberto com indicador completo (atual, meta e resultado).
@@ -475,20 +451,44 @@ function OutcomesBody({ data }: { data: OutcomeDashboardData }) {
           )}
         </ChartCard>
 
-        <ChartCard title="Entregas por outcome" subtitle="Tarefas concluídas × em aberto dos outcomes abertos">
+        <ChartCard title="Entregas por outcome" subtitle="Tarefas concluídas × em aberto dos outcomes abertos" className="lg:col-span-2">
           {data.deliveries.length ? (
-            <ResponsiveContainer width="100%" height={Math.max(160, data.deliveries.length * 40 + 30)}>
-              <BarChart data={data.deliveries} layout="vertical" margin={{ top: 0, right: 16, left: 8, bottom: 0 }}>
-                <XAxis type="number" hide allowDecimals={false} />
-                <YAxis type="category" dataKey="name" width={180} tick={{ fontSize: 12, fill: '#2e2e2c' }} tickLine={false} axisLine={false} />
-                <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(15,23,42,0.04)' }} />
-                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span style={{ color: C.axis }}>{v}</span>} />
-                <Bar dataKey="done" name="Concluídas" stackId="t" fill={C.completed} maxBarSize={22} isAnimationActive={false} />
-                <Bar dataKey="open" name="Em aberto" stackId="t" fill={C.created} radius={[0, 4, 4, 0]} maxBarSize={22} isAnimationActive={false} />
-              </BarChart>
-            </ResponsiveContainer>
+            <BarRows
+              legend
+              rows={data.deliveries.map((d) => ({
+                key: d.id,
+                label: d.name,
+                to: `/outcomes/${d.id}`,
+                value: `${d.done} de ${d.done + d.open}`,
+                segments: [
+                  { name: 'Concluídas', value: d.done, color: C.completed },
+                  { name: 'Em aberto', value: d.open, color: C.created },
+                ],
+              }))}
+            />
           ) : (
             <div className="flex h-[160px] items-center justify-center text-sm text-slate-400">Nenhum outcome aberto com tarefas.</div>
+          )}
+        </ChartCard>
+
+        <ChartCard title="Outcomes por solicitante" subtitle="Quem pediu: concluídos, em aberto no prazo e atrasados (sem os cancelados)">
+          {data.by_requester.length ? (
+            <BarRows
+              legend
+              rows={data.by_requester.map((r) => ({
+                key: r.requester_id ?? 'none',
+                label: r.name ?? 'Sem solicitante',
+                detail: r.overdue ? <span className="text-red-700">{r.overdue === 1 ? '1 atrasado' : `${r.overdue} atrasados`}</span> : undefined,
+                value: `${r.completed} de ${r.completed + r.open}`,
+                segments: [
+                  { name: 'Concluídos', value: r.completed, color: C.completed },
+                  { name: 'Em aberto', value: r.open - r.overdue, color: C.created },
+                  { name: 'Atrasados', value: r.overdue, color: C.overdue },
+                ],
+              }))}
+            />
+          ) : (
+            <div className="flex h-[160px] items-center justify-center text-sm text-slate-400">Nenhum outcome com os filtros aplicados.</div>
           )}
         </ChartCard>
 
@@ -583,6 +583,67 @@ function ChartCard({ title, subtitle, children, className = '' }: { title: strin
       {subtitle && <p className="mb-3 text-xs text-slate-500">{subtitle}</p>}
       {children}
     </section>
+  );
+}
+
+interface BarRow {
+  key: string | number;
+  label: string;
+  /** Link do nome (ex.: detalhe do outcome). */
+  to?: string;
+  detail?: ReactNode;
+  value: string;
+  segments: { name: string; value: number; color: string }[];
+}
+
+/**
+ * Barras horizontais (empilhadas) para nomes longos: a altura da linha acompanha o texto, então os
+ * nomes nunca se sobrepõem (os eixos do Recharts têm altura fixa por linha). `max` = valor da barra
+ * cheia (padrão: o maior total). `legend` usa os segmentos da primeira linha.
+ */
+function BarRows({ rows, max, legend }: { rows: BarRow[]; max?: number; legend?: boolean }) {
+  const full = max ?? Math.max(1, ...rows.map((r) => r.segments.reduce((s, x) => s + x.value, 0)));
+  return (
+    <div>
+      {legend && (
+        <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+          {rows[0]?.segments.map((s) => (
+            <span key={s.name} className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full" style={{ background: s.color }} />
+              {s.name}
+            </span>
+          ))}
+        </div>
+      )}
+      <ul className="divide-y divide-slate-100">
+        {rows.map((r) => (
+          <li
+            key={r.key}
+            title={`${r.label}\n${r.segments.map((s) => `${s.name}: ${s.value}`).join('\n')}`}
+            className="grid grid-cols-[minmax(0,1fr)_4rem] items-center gap-x-3 gap-y-1.5 py-2 hover:bg-slate-50 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_4rem]"
+          >
+            <div className="col-span-2 min-w-0 text-[13px] leading-snug break-words text-slate-700 sm:col-span-1">
+              {r.to ? (
+                <Link to={r.to} className="hover:underline">
+                  {r.label}
+                </Link>
+              ) : (
+                r.label
+              )}
+              {r.detail && <div className="text-xs text-slate-500">{r.detail}</div>}
+            </div>
+            <div className="flex h-4 gap-0.5" aria-hidden="true">
+              {r.segments
+                .filter((s) => s.value > 0)
+                .map((s) => (
+                  <div key={s.name} className="h-full last:rounded-r" style={{ width: `${(s.value / full) * 100}%`, background: s.color }} />
+                ))}
+            </div>
+            <div className="text-right text-xs font-medium whitespace-nowrap text-slate-700 tabular-nums">{r.value}</div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

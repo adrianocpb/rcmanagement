@@ -6,6 +6,7 @@
  *  - Meta atingida: progresso de 100% (outcomes não cancelados, com indicador completo).
  *  - Atrasados: abertos com data alvo anterior a hoje.
  *  - Criados no período: data de criação (local) dentro do período.
+ *  - Por solicitante: concluídos, em aberto e atrasados (parte dos abertos) de quem pediu; sem os cancelados.
  *  Retrato atual, exceto "Criados no período" e "Tempo médio com flag".
  */
 import { toLocalDate } from '../../lib/time.js';
@@ -15,6 +16,8 @@ export interface OutcomeRow {
   name: string;
   color: string | null;
   epic_name: string;
+  requester_id: number | null;
+  requester_name: string | null;
   status_id: number | null;
   is_completed: number;
   is_canceled: number;
@@ -45,6 +48,27 @@ export function indicatorProgress(o: Pick<OutcomeRow, 'baseline_value' | 'curren
 
 const avg = (v: number[]) => (v.length ? Math.round(v.reduce((s, x) => s + x, 0) / v.length) : null);
 
+/** Outcomes por solicitante (mais outcomes primeiro; "sem solicitante", com id nulo, por último). */
+function byRequester(rows: OutcomeRow[], today: string) {
+  const groups = new Map<number | null, { requester_id: number | null; name: string | null; completed: number; open: number; overdue: number }>();
+  for (const o of rows) {
+    if (o.is_canceled) continue;
+    const g = groups.get(o.requester_id) ?? { requester_id: o.requester_id, name: o.requester_name, completed: 0, open: 0, overdue: 0 };
+    if (o.is_completed) g.completed++;
+    else {
+      g.open++;
+      if (o.target_date && o.target_date < today) g.overdue++;
+    }
+    groups.set(o.requester_id, g);
+  }
+  return [...groups.values()].sort(
+    (a, b) =>
+      Number(a.requester_id === null) - Number(b.requester_id === null) ||
+      b.completed + b.open - (a.completed + a.open) ||
+      (a.name ?? '').localeCompare(b.name ?? '', 'pt-BR'),
+  );
+}
+
 export function computeOutcomeMetrics(rows: OutcomeRow[], statuses: StatusLite[], from: string, to: string, today: string) {
   const open = rows.filter((o) => !o.is_completed && !o.is_canceled);
   const withProgress = rows
@@ -73,6 +97,7 @@ export function computeOutcomeMetrics(rows: OutcomeRow[], statuses: StatusLite[]
     status_distribution: statuses
       .map((s) => ({ status_id: s.id, name: s.name, color: s.color, position: s.position, count: rows.filter((o) => o.status_id === s.id).length }))
       .filter((s) => s.count > 0),
+    by_requester: byRequester(rows, today),
     /** Progresso do indicador dos outcomes abertos (maior primeiro). */
     progress: openProgress
       .sort((a, b) => b.p - a.p)
