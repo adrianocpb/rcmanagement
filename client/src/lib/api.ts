@@ -293,6 +293,8 @@ export interface OutcomeDashboardData {
     target: number | null;
   }[];
   deliveries: { id: number; name: string; color: string | null; done: number; open: number }[];
+  /** Sem os cancelados; `overdue` faz parte de `open`. requester_id nulo = sem solicitante. */
+  by_requester: { requester_id: number | null; name: string | null; completed: number; open: number; overdue: number }[];
   flag_time: DashboardData['flag_time'];
 }
 
