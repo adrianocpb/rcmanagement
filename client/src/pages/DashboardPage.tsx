@@ -20,18 +20,27 @@ import { ErrorText, PageHeader, Spinner } from '../components/ui';
 import { api, qs, type DashboardData, type OutcomeDashboardData } from '../lib/api';
 import { HORIZON, HORIZON_KEYS, addDays, fmtDate, fmtDays, fmtHours, fmtNumber, fmtShortDate, outcomeColor, todayLocal } from '../lib/format';
 import { usePersistentState } from '../lib/prefs';
-import { useEpics, useOutcomes, useSectors, useTags, useUserOptions } from '../lib/queries';
+import { useEpics, useOutcomes, useSectors, useStatuses, useTags, useUserOptions } from '../lib/queries';
 
 // Cores do design system RC+ apps (monocromático): série principal em preto, contexto em cinza, grade em border.
+// Exceções: concluído usa a cor do status de conclusão e atrasado usa danger.
 const C = {
   created: '#a3a39d',
-  completed: '#0e0e0e',
+  /** Reserva: a cor de "concluído" vem do status de conclusão (useCompletedColor). */
+  completed: '#16a34a',
   avg: '#0e0e0e',
   aging: ['#d6d6d0', '#a3a39d', '#5c5c58', '#0e0e0e'],
   overdue: '#ba373b',
   grid: '#d6d6d0',
   axis: '#5c5c58',
 };
+
+/** Cor de "concluído" nos gráficos: a do status de conclusão, igual à da Distribuição por status. */
+function useCompletedColor() {
+  const { data } = useStatuses();
+  const done = data?.filter((s) => s.is_completion_status) ?? [];
+  return (done.find((s) => s.active) ?? done[0])?.color ?? C.completed;
+}
 
 type Preset = 'week' | 'month' | '30' | '90' | '180' | 'custom';
 const PRESETS: { key: Preset; label: string }[] = [
@@ -220,6 +229,7 @@ export function DashboardPage() {
 }
 
 function DashboardBody({ data }: { data: DashboardData }) {
+  const completedColor = useCompletedColor();
   const series = useMemo(
     () =>
       data.series.map((s) => ({
@@ -274,7 +284,7 @@ function DashboardBody({ data }: { data: DashboardData }) {
               <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(15,23,42,0.04)' }} />
               <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span style={{ color: C.axis }}>{v}</span>} />
               <Bar dataKey="created" name="Criadas" fill={C.created} radius={[4, 4, 0, 0]} maxBarSize={22} />
-              <Bar dataKey="completed" name="Concluídas" fill={C.completed} radius={[4, 4, 0, 0]} maxBarSize={22} />
+              <Bar dataKey="completed" name="Concluídas" fill={completedColor} radius={[4, 4, 0, 0]} maxBarSize={22} />
             </BarChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -366,7 +376,7 @@ function DashboardBody({ data }: { data: DashboardData }) {
                 <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(15,23,42,0.04)' }} />
                 <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span style={{ color: C.axis }}>{v}</span>} />
                 <Bar dataKey="open" name="Abertas" stackId="t" fill={C.created} maxBarSize={22} isAnimationActive={false} />
-                <Bar dataKey="completed" name="Concluídas no período" stackId="t" fill={C.completed} radius={[0, 4, 4, 0]} maxBarSize={22} isAnimationActive={false} />
+                <Bar dataKey="completed" name="Concluídas no período" stackId="t" fill={completedColor} radius={[0, 4, 4, 0]} maxBarSize={22} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           ) : (
@@ -399,6 +409,7 @@ function DashboardBody({ data }: { data: DashboardData }) {
 }
 
 function OutcomesBody({ data }: { data: OutcomeDashboardData }) {
+  const completedColor = useCompletedColor();
   const ind = data.indicator;
   const val = (v: number | null, unit: string | null) => (v == null ? '—' : `${fmtNumber(v)}${unit ? ` ${unit}` : ''}`);
   return (
@@ -461,7 +472,7 @@ function OutcomesBody({ data }: { data: OutcomeDashboardData }) {
                 to: `/outcomes/${d.id}`,
                 value: `${d.done} de ${d.done + d.open}`,
                 segments: [
-                  { name: 'Concluídas', value: d.done, color: C.completed },
+                  { name: 'Concluídas', value: d.done, color: completedColor },
                   { name: 'Em aberto', value: d.open, color: C.created },
                 ],
               }))}
@@ -481,7 +492,7 @@ function OutcomesBody({ data }: { data: OutcomeDashboardData }) {
                 detail: r.overdue ? <span className="text-red-700">{r.overdue === 1 ? '1 atrasado' : `${r.overdue} atrasados`}</span> : undefined,
                 value: `${r.completed} de ${r.completed + r.open}`,
                 segments: [
-                  { name: 'Concluídos', value: r.completed, color: C.completed },
+                  { name: 'Concluídos', value: r.completed, color: completedColor },
                   { name: 'Em aberto', value: r.open - r.overdue, color: C.created },
                   { name: 'Atrasados', value: r.overdue, color: C.overdue },
                 ],
