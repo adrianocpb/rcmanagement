@@ -1,13 +1,10 @@
-# Publicação no Fly.io: a cada entrada no branch principal, verifica tudo de novo e só então publica.
+# Publicação no Fly.io: a cada entrada no branch principal (main), verifica tudo de novo e só então publica.
 # Passo a passo e como voltar atrás: docs/PUBLICAR-FLY.md
 name: Verificar e publicar no Fly.io
 
 on:
   push:
-    # Os dois nomes estão aqui para a troca de nome do branch não parar a publicação. Não há risco de
-    # publicar em dobro: a tarefa "publicar" só roda no branch padrão do repositório, que é um só.
     branches:
-      - claude/new-session-mrblk1
       - main
 
   workflow_dispatch:
