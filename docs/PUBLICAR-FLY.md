@@ -49,7 +49,8 @@ Se perguntar sobre ter só um disco, responda `y` (para teste, um basta).
 
 ## 5. Definir o administrador inicial (uma vez)
 
-Só é usado se o banco estiver vazio (primeira subida sem importar dados):
+Só é usado se o banco estiver vazio (primeira subida sem importar dados). Sem `ADMIN_PASSWORD`, o
+sistema **se recusa a subir** com banco vazio, para nunca ficar no ar com uma senha padrão conhecida:
 
 ```
 fly secrets set ADMIN_EMAIL=seu-email@empresa.com ADMIN_PASSWORD=UmaSenhaForte123
@@ -86,9 +87,29 @@ usuários e senhas passam a ser os do notebook.
 
 ## Atualizar depois de mudanças
 
-**Automático:** o repositório tem um GitHub Action (`.github/workflows/main.yml`) que publica no Fly.io
-a cada envio (push) para o branch de trabalho. Acompanhe em GitHub → aba **Actions**. Não é preciso
-rodar `fly deploy` no seu computador.
+Ninguém publica pelo próprio computador. O caminho é sempre este:
+
+1. **Pedido de mudança (pull request).** Toda mudança começa aqui e nada vai ao ar ainda.
+2. **Verificações automáticas** (`.github/workflows/verificacoes.yml`), que aparecem no próprio pedido:
+
+   | Verificação | O que confere |
+   |---|---|
+   | Tipos, testes e compilação | O código está coerente, as regras de negócio funcionam e o sistema compila |
+   | Senhas no código | Nenhuma senha ou chave no código nem no histórico (Gitleaks) |
+   | Bibliotecas vulneráveis | Nenhuma falha crítica ou alta em biblioteca de produção (`npm audit`) |
+   | Imagem Docker ligada | A imagem sobe com banco vazio, `/api/health` responde, o login funciona e `/mcp` recusa chamada sem token |
+   | **Tudo verificado** | Resumo: só fica verde se todas as outras passaram |
+
+3. **Sua aprovação:** é o clique em **Merge**. Com a trava do branch ligada, o botão só libera com
+   "Tudo verificado" em verde. Sem a trava, o GitHub deixa clicar mesmo em vermelho, mas o passo 4 ainda
+   impede a publicação.
+4. **Publicação** (`.github/workflows/main.yml`): ao entrar no branch principal, tudo é verificado de novo
+   e só então a versão vai para `https://rcinovacao.fly.dev`, sem comando manual.
+
+As publicações acontecem uma por vez. Se várias esperarem, a mais recente é a que segue, porque já contém
+as anteriores. Acompanhe em GitHub → aba **Actions**.
+
+O banco e os anexos ficam no disco permanente e não são substituídos na publicação.
 
 Para manter a cópia do seu computador atualizada (para rodar localmente), dentro da pasta do projeto:
 
@@ -97,9 +118,58 @@ git pull
 npm install
 ```
 
-Publicação manual (só se precisar, por exemplo com o Action desligado): `fly deploy`.
+### Se a publicação falhar
 
-O banco e os anexos ficam no disco permanente e não são afetados.
+- **Uma verificação falhou:** nada é publicado e a versão anterior nem é tocada.
+- **A versão nova não ligou ou não respondeu:** o fluxo recoloca a versão anterior. Pode haver alguns
+  minutos fora do ar, porque existe uma única máquina e ela é atualizada no lugar.
+- **O aviso:** o GitHub abre uma *issue* atribuída a você, "Publicação não concluída", dizendo o que ficou
+  no ar e com o link dos detalhes. Ela chega por e-mail conforme as suas notificações do GitHub.
+
+### Voltar atrás
+
+Quando a versão publicada funciona, mas a mudança não agradou:
+
+1. No GitHub, abra o pull request que trouxe a mudança e clique em **Revert**.
+2. O GitHub cria um pedido novo que desfaz a mudança. Espere "Tudo verificado" e clique em **Merge**.
+
+Em emergência, com o sistema fora do ar, no cmd dentro da pasta do projeto:
+
+```
+fly releases --image
+fly deploy --image <endereço da imagem anterior que apareceu na lista>
+```
+
+Voltar o código **não desfaz mudanças na estrutura do banco** feitas pela versão nova. Se uma mudança dessas
+der problema, use uma cópia da seção Backups.
+
+### Alerta de biblioteca vulnerável
+
+Uma falha descoberta hoje pode bloquear um pedido que não tem nada a ver com ela. Na ordem:
+
+1. Atualize: `npm audit fix`, rode os testes e envie junto no pedido.
+2. Só se não houver correção, registre uma exceção em `seguranca/excecoes-npm-audit.json`:
+
+```json
+[
+  {
+    "alerta": "GHSA-xxxx-xxxx-xxxx",
+    "pacote": "nome-do-pacote",
+    "justificativa": "Por que não nos afeta e o que falta para corrigir.",
+    "prazo": "AAAA-MM-DD"
+  }
+]
+```
+
+Os quatro campos são obrigatórios. Depois do prazo, o alerta volta a bloquear. Alertas moderados, baixos
+ou só de ferramentas de desenvolvimento aparecem como aviso e não bloqueiam.
+
+Para conferir no seu computador: `npm run verificar:bibliotecas`.
+
+### Se a busca de senhas acusar algo
+
+Se for uma senha de verdade, **troque a senha primeiro**: apagar do código não basta, ela continua no
+histórico. Se for engano, copie a linha "Fingerprint" do resultado para `.gitleaksignore`, com o motivo.
 
 ## Backups
 

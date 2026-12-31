@@ -1,0 +1,100 @@
+# Verificações de qualidade e segurança. Rodam:
+#  - em todo pedido de mudança (pull request);
+#  - de novo antes de cada publicação (chamadas por main.yml).
+# O item "Tudo verificado" resume os demais: é ele que a trava do branch exige no GitHub.
+name: Verificações
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Novo envio no mesmo pull request cancela a verificação antiga. Na chamada a partir de main.yml o
+# grupo é único por execução: lá quem controla a fila é o próprio main.yml.
+concurrency:
+  group: verificacoes-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: Tipos, testes e compilação
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22 # a mesma do Dockerfile
+          cache: npm
+      - run: npm ci
+      - name: Verificação de tipos
+        run: npm run typecheck
+      - name: Testes
+        run: npm test
+      - name: Compilação
+        run: npm run build
+
+  senhas:
+    name: Senhas no código
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSAO: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # histórico inteiro: senha apagada num commit posterior continua exposta
+          persist-credentials: false
+      - name: Instalar o Gitleaks (versão fixa, arquivo conferido)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSAO}/gitleaks_${GITLEAKS_VERSAO}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Procurar senhas e chaves
+        run: '"$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose .'
+
+  bibliotecas:
+    name: Bibliotecas vulneráveis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm run verificar:bibliotecas
+
+  imagem:
+    name: Imagem Docker ligada
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Construir a imagem
+        run: docker build -t rcmanagement:teste .
+      - name: Ligar com banco vazio e testar
+        run: bash scripts/testar-imagem.sh rcmanagement:teste
+
+  resultado:
+    name: Tudo verificado
+    if: always()
+    needs: [testes, senhas, bibliotecas, imagem]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Conferir o resultado de cada verificação
+        env:
+          RESULTADOS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Resultados: $RESULTADOS"
+          for r in $RESULTADOS; do [ "$r" = success ] || exit 1; done

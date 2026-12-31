@@ -1,0 +1,3 @@
+# Achados do Gitleaks conferidos e que não são segredos de verdade. Um por linha, com o motivo acima.
+# Senha de exemplo no comando do passo 5 de docs/PUBLICAR-FLY.md (versão antiga do texto).
+3451416b4dee9796c9a9233eda1143c469370fa4:docs/PUBLICAR-FLY.md:generic-api-key:54

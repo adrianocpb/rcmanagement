@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import { bootstrap } from '../src/db/bootstrap.js';
 import { applyPendingImport, dailyBackup } from '../src/db/backup.js';
 import { migrate, openDatabase } from '../src/db/connection.js';
 import { seedDemo } from '../src/db/seed.js';
@@ -12,6 +13,26 @@ import { LoginThrottle } from '../src/lib/security.js';
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rcm-deploy-'));
 
 describe('publicação na web', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('em produção, não sobe com banco vazio sem ADMIN_PASSWORD', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_EMAIL', 'chefe@empresa.com');
+    vi.stubEnv('ADMIN_PASSWORD', '');
+    const db = openDatabase(':memory:');
+    migrate(db);
+    expect(() => bootstrap(db)).toThrow('ADMIN_PASSWORD');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()!.n).toBe(0);
+
+    vi.stubEnv('ADMIN_PASSWORD', 'senha-de-teste');
+    bootstrap(db);
+    await request(createApp(db)).post('/api/auth/login').send({ email: 'chefe@empresa.com', password: 'senha-de-teste' }).expect(200);
+
+    // Com o administrador já criado, a variável deixa de ser exigida.
+    vi.stubEnv('ADMIN_PASSWORD', '');
+    expect(() => bootstrap(db)).not.toThrow();
+  });
+
   it('envia cabeçalhos de segurança', async () => {
     const db = openDatabase(':memory:');
     migrate(db);

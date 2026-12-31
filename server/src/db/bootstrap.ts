@@ -10,6 +10,10 @@ export function bootstrap(db: DB) {
   const now = nowIso();
   const users = db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number };
   if (users.n === 0) {
+    // Em produção não existe senha padrão: ela é pública (está neste código).
+    if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_PASSWORD) {
+      throw new Error('Defina ADMIN_PASSWORD (segredo) para criar o primeiro administrador em produção.');
+    }
     const email = process.env.ADMIN_EMAIL ?? 'admin@empresa.com';
     const password = process.env.ADMIN_PASSWORD ?? 'admin123';
     db.prepare(
