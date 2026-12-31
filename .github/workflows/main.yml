@@ -1,25 +1,74 @@
-name: Deploy RCmanagement to Fly.io
+# Publicação no Fly.io: a cada entrada no branch principal, verifica tudo de novo e só então publica.
+# Passo a passo e como voltar atrás: docs/PUBLICAR-FLY.md
+name: Verificar e publicar no Fly.io
 
 on:
   push:
+    # Os dois nomes estão aqui para a troca de nome do branch não parar a publicação. Não há risco de
+    # publicar em dobro: a tarefa "publicar" só roda no branch padrão do repositório, que é um só.
     branches:
       - claude/new-session-mrblk1
+      - main
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Uma publicação por vez, na ordem de chegada; a que está em andamento nunca é interrompida.
+# Se várias esperarem, o GitHub mantém a mais recente, que já contém as mudanças das anteriores.
+concurrency:
+  group: publicacao
+  cancel-in-progress: false
+
 jobs:
-  deploy:
-    name: Deploy
+  verificacoes:
+    name: Verificações
+    uses: ./.github/workflows/verificacoes.yml
+
+  publicar:
+    name: Publicar
+    needs: verificacoes
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
-
+    timeout-minutes: 45
+    outputs:
+      situacao: ${{ steps.publicar.outputs.situacao }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Fly.io
-        uses: superfly/flyctl-actions/setup-flyctl@master
-
-      - name: Deploy application
-        run: flyctl deploy --remote-only
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with:
+          version: 0.5.45
+      - name: Publicar, conferir e, se falhar, voltar à versão anterior
+        id: publicar
+        run: bash scripts/publicar-fly.sh
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+  avisar:
+    name: Avisar falha
+    needs: [verificacoes, publicar]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Abrir um aviso (issue) para o dono do repositório
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DONO: ${{ github.repository_owner }}
+          VERIFICACOES: ${{ needs.verificacoes.result }}
+          SITUACAO: ${{ needs.publicar.outputs.situacao }}
+          EXECUCAO: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$VERIFICACOES" != success ]; then
+            SITUACAO="Uma verificação falhou, então nada foi publicado. A versão anterior continua no ar."
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --assignee "$DONO" \
+            --title "Publicação não concluída (${GITHUB_SHA::7})" \
+            --body "${SITUACAO:-A publicação parou antes do fim. Confira se o sistema está no ar.}
+
+          Detalhes: $EXECUCAO"

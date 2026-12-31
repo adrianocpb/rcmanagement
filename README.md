@@ -115,14 +115,15 @@ permanente: **[docs/PUBLICAR-FLY.md](docs/PUBLICAR-FLY.md)**.
 ```bash
 npm install
 npm run build                  # compila frontend e backend
-NODE_ENV=production npm start  # um único processo: http://localhost:3001
+NODE_ENV=production ADMIN_PASSWORD=<senha> npm start  # um único processo: http://localhost:3001
 ```
 
 Em um banco vazio (sem seed), a primeira execução cria o administrador (`ADMIN_EMAIL` /
-`ADMIN_PASSWORD`, padrão `admin@empresa.com` / `admin123`) e o fluxo de status padrão.
+`ADMIN_PASSWORD`) e o fluxo de status padrão. Com `NODE_ENV=production` e banco vazio, o sistema não sobe
+sem `ADMIN_PASSWORD`; fora de produção, o padrão é `admin@empresa.com` / `admin123`.
 Troque a senha em **Administração → Usuários**.
 
-Variáveis de ambiente (todas opcionais):
+Variáveis de ambiente (opcionais, exceto `ADMIN_PASSWORD` em produção com banco vazio):
 
 | Variável | Padrão | Descrição |
 |---|---|---|
@@ -143,7 +144,11 @@ Variáveis de ambiente (todas opcionais):
 ```bash
 npm test           # regras de negócio, fuso horário, métricas e API (Vitest)
 npm run typecheck  # TypeScript do backend e frontend
+npm run verificar:bibliotecas  # falhas conhecidas nas bibliotecas (npm audit)
 ```
+
+Tudo isso, mais a busca de senhas e o teste da imagem Docker, roda sozinho em cada pull request e de novo
+antes de publicar: **[docs/PUBLICAR-FLY.md](docs/PUBLICAR-FLY.md)**.
 
 ## Estrutura
 

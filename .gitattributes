@@ -1,0 +1,2 @@
+# Scripts rodam no Linux (GitHub Actions) mesmo quando editados no Windows.
+*.sh text eol=lf
