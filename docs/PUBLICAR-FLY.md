@@ -103,7 +103,7 @@ Ninguém publica pelo próprio computador. O caminho é sempre este:
 3. **Sua aprovação:** é o clique em **Merge**. Com a trava do branch ligada, o botão só libera com
    "Tudo verificado" em verde. Sem a trava, o GitHub deixa clicar mesmo em vermelho, mas o passo 4 ainda
    impede a publicação.
-4. **Publicação** (`.github/workflows/main.yml`): ao entrar no branch principal, tudo é verificado de novo
+4. **Publicação** (`.github/workflows/main.yml`): ao entrar no branch principal (`main`), tudo é verificado de novo
    e só então a versão vai para `https://rcinovacao.fly.dev`, sem comando manual.
 
 As publicações acontecem uma por vez. Se várias esperarem, a mais recente é a que segue, porque já contém
@@ -116,6 +116,16 @@ Para manter a cópia do seu computador atualizada (para rodar localmente), dentr
 ```
 git pull
 npm install
+```
+
+O branch principal se chamava `claude/new-session-mrblk1`. Se a sua cópia é de antes da troca para `main`,
+rode isto **uma vez** antes do `git pull`:
+
+```
+git branch -m claude/new-session-mrblk1 main
+git fetch origin
+git branch -u origin/main main
+git remote set-head origin -a
 ```
 
 ### Se a publicação falhar
